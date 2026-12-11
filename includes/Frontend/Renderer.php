@@ -2,8 +2,9 @@
 /**
  * Specification table renderer.
  *
- * Shared render path for the product tab and the [specifico] shortcode, so both
- * resolve data identically and fire the same hooks.
+ * Shared render path for the product tab, the [specifico] shortcode and the
+ * Specification Table block, so all three resolve data identically, fire the
+ * same hooks and load the same (overridable) template.
  *
  * @package specifico
  */
@@ -11,6 +12,7 @@
 namespace WpAxiom\Specifico\Frontend;
 
 use WpAxiom\Specifico\Mapping_Resolver;
+use WpAxiom\Specifico\Settings;
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
@@ -41,6 +43,23 @@ class Renderer {
 		 */
 		$groups = apply_filters( 'specifico_table_groups', $groups, $product_id );
 
+		self::render_groups( $groups, $product_id );
+	}
+
+	/**
+	 * Output render-ready groups through the specification table template.
+	 *
+	 * The groups must already have passed the `specifico_table_groups` filter.
+	 * Used directly by the Specification Table block for a specific table, which
+	 * belongs to no product (product ID 0).
+	 *
+	 * @param array $groups     Render-ready groups.
+	 * @param int   $product_id Product ID, or 0 when the table has no product.
+	 * @return void
+	 */
+	public static function render_groups( $groups, $product_id = 0 ) {
+		$product_id = (int) $product_id;
+
 		if ( ! is_array( $groups ) || empty( $groups ) ) {
 			return;
 		}
@@ -61,15 +80,14 @@ class Renderer {
 
 		// Show the variation the shopper lands on, not the parent's joined
 		// option list, so the first paint matches the pre-selected variation.
-		$variation_id = Mapping_Resolver::default_variation_id( $product_id );
+		$variation_id = $product_id ? Mapping_Resolver::default_variation_id( $product_id ) : 0;
 
 		if ( $variation_id ) {
 			$groups = Mapping_Resolver::apply_variation_values( $groups, $variation_id );
 		}
 
-		$settings = get_option( '_specifico_settings' );
-		$style    = is_array( $settings ) && isset( $settings['styles']['value'] ) ? $settings['styles']['value'] : '';
-		$show_sub = is_array( $settings ) && ! empty( $settings['enable_sub_heading'] );
+		$style    = Settings::table_style();
+		$show_sub = Settings::show_group_headings();
 
 		wc_get_template(
 			'specification-table.php',

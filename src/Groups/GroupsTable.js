@@ -3,7 +3,7 @@ import React, { useState, useEffect } from 'react';
 import { __ } from '@wordpress/i18n';
 import Api from "./../Utilites/Api";
 import IndeterminateCheckbox from "../components/IndeterminateCheckbox";
-import PostMetaRepeater from "../components/PostMetaRepeater";
+import PostMetaRepeater, { groupGridClass, showSourceColumn } from "../components/PostMetaRepeater";
 import {
     useReactTable,
     getCoreRowModel,
@@ -16,6 +16,9 @@ import TableHeader from "../components/TableHeader";
 import TableFooter from "../components/TableFooter";
 import Rotate from "../components/Icons/Rotate";
 import DeleteProgress from "../components/DeleteProgress";
+
+// ACF fields a row can read from, printed by Admin\Menu. Empty when ACF is off.
+const SOURCE_FIELDS = Array.isArray( specificoAdminSettings?.sources?.fields ) ? specificoAdminSettings.sources.fields : [];
 
 const CARD = "bg-white border border-[#ECECF3] rounded-2xl shadow-[0_1px_2px_rgba(20,20,45,0.04),0_18px_40px_-24px_rgba(30,28,80,0.18)]";
 const GROUP_GRID = "46px 120px minmax(150px,1fr) minmax(150px,1fr) 50px";
@@ -405,15 +408,23 @@ const GroupsTable = () => {
                     </div>
 
                     <div className={`${CARD} overflow-hidden`}>
-                        <div className="grid grid-cols-[1fr_1fr_1fr_48px] gap-3.5 px-6 py-3.5 border-b border-[#EFEFF4] font-bold text-[10.5px] tracking-[0.09em] uppercase text-[#A2A2B4]">
-                            <span>{ __( 'Attribute Name', 'specifico' ) }</span><span>{ __( 'Attribute Value', 'specifico' ) }</span><span>{ __( 'Type', 'specifico' ) }</span><span></span>
+                        <div className={ `grid ${ groupGridClass( showSourceColumn( attributes, SOURCE_FIELDS ) ) } gap-3.5 px-6 py-3.5 border-b border-[#EFEFF4] font-bold text-[10.5px] tracking-[0.09em] uppercase text-[#A2A2B4]` }>
+                            <span>{ __( 'Attribute Name', 'specifico' ) }</span><span>{ __( 'Attribute Value', 'specifico' ) }</span><span>{ __( 'Type', 'specifico' ) }</span>
+                            { showSourceColumn( attributes, SOURCE_FIELDS ) && <span>{ __( 'Value from', 'specifico' ) }</span> }
+                            <span></span>
                         </div>
                         <PostMetaRepeater
                             metaFields={attributes}
                             onAddField={handleAddField}
                             onChange={handleChange}
                             onRemoveField={handleRemoveField}
+                            sourceFields={SOURCE_FIELDS}
                         />
+                        {SOURCE_FIELDS.length > 0 && (
+                            <div className="px-6 pb-[18px] -mt-1 font-medium text-[12px] text-[#9A9AAE]">
+                                { __( "A row set to read an ACF field shows that field's value on each product. The typed value is used when the field is empty, and a value entered on the product still wins.", 'specifico' ) }
+                            </div>
+                        )}
                     </div>
                 </div>
             )}

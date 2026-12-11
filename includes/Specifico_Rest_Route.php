@@ -381,9 +381,8 @@ class Specifico_Rest_Route {
 		$groups = \WpAxiom\Specifico\Multilingual::translate_groups( $groups );
 		$groups = apply_filters( 'specifico_table_groups', $groups, 0 );
 
-		$settings = get_option( '_specifico_settings' );
-		$style    = is_array( $settings ) && isset( $settings['styles']['value'] ) ? $settings['styles']['value'] : '';
-		$show_sub = is_array( $settings ) && ! empty( $settings['enable_sub_heading'] );
+		$style    = \WpAxiom\Specifico\Settings::table_style();
+		$show_sub = \WpAxiom\Specifico\Settings::show_group_headings();
 
 		return rest_ensure_response( [
 			'id'        => $table_id,
@@ -670,13 +669,22 @@ class Specifico_Rest_Route {
 					? 'group-' . (int) $group_id . '-row-' . (int) $index
 					: sanitize_key( wp_generate_uuid4() ) );
 
-			$clean[] = [
+			$row = [
 				'id'             => $row_id,
 				'attributeName'  => sanitize_text_field( $attribute['attributeName'] ?? '' ),
 				'attributeValue' => wp_kses_post( $attribute['attributeValue'] ?? '' ),
 				'attributeType'  => sanitize_key( $attribute['attributeType'] ?? 'text' ),
 				'defaultValue'   => wp_kses_post( $attribute['defaultValue'] ?? '' ),
 			];
+
+			// Optional value source ("acf:field_abc123"). The typed value
+			// stays as the fallback for products where the source is empty.
+			$source = Value_Source::sanitize( $attribute['source'] ?? '' );
+			if ( '' !== $source ) {
+				$row['source'] = $source;
+			}
+
+			$clean[] = $row;
 		}
 
 		return $clean;
@@ -786,13 +794,22 @@ class Specifico_Rest_Route {
 		// merchant sees what they'd get if they unchecked Custom.
 		$match = Mapping_Resolver::resolve( $product_id );
 
+		if ( $match && $data['inherit_values'] ) {
+			$data['inherit_values'] = Value_Source::drop_stale_overrides(
+				Mapping_Resolver::get_table_groups( $match['table_id'] ),
+				$data['inherit_values']
+			);
+		}
+
 		$data['inherited'] = $match
 			? [
 				'table_id'    => $match['table_id'],
 				'table_name'  => $match['table_name'],
 				'match_type'  => $match['match_type'],
 				'match_value' => $match['match_value'],
-				'groups'      => Mapping_Resolver::get_table_groups( $match['table_id'] ),
+				// The baseline the metabox compares edits against, so it holds
+				// this product's ACF values where a row reads one.
+				'groups'      => Value_Source::apply( Mapping_Resolver::get_table_groups( $match['table_id'] ), $product_id ),
 			]
 			: null;
 
@@ -976,7 +993,9 @@ class Specifico_Rest_Route {
 	 * Get Options Settings
 	 */
 	public function get_settings() {
-		return rest_ensure_response( get_option('_specifico_settings') );
+		// With defaults filled in, so the screen shows what the storefront renders
+		// before anything is saved.
+		return rest_ensure_response( \WpAxiom\Specifico\Settings::get() );
 	}
 
 	/**
@@ -998,6 +1017,11 @@ class Specifico_Rest_Route {
 			// AI agent tools (Abilities API + MCP). Off unless explicitly enabled.
 			if ( isset( $data['ai_agents'] ) ) {
 				$data['ai_agents'] = (bool) $data['ai_agents'];
+			}
+
+			// The Specifications product tab (off when a template block shows the table).
+			if ( isset( $data['show_tab'] ) ) {
+				$data['show_tab'] = (bool) $data['show_tab'];
 			}
 
 			// Variable products: automatic variation-attribute rows.

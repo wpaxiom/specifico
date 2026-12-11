@@ -40,7 +40,11 @@ class Tab {
 		 */
 		$show = (bool) apply_filters( 'specifico_show_table', $enabled, $product_id );
 
-		if ( $show ) {
+		// The tab can be switched off in Settings, for stores that place the
+		// Specification Table block in the product template instead.
+		$tab_on = ! is_array( $settings ) || ! array_key_exists( 'show_tab', $settings ) || (bool) $settings['show_tab'];
+
+		if ( $show && $tab_on ) {
 			$default_title = is_array( $settings ) && ! empty( $settings['tab_title'] )
 				? $settings['tab_title']
 				: __( 'Specifications', 'specifico' );

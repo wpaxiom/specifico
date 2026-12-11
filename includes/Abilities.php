@@ -1349,7 +1349,7 @@ class Abilities {
 				);
 			}
 
-			$table_groups = Mapping_Resolver::get_table_groups( $match['table_id'] );
+			$table_groups = Value_Source::apply( Mapping_Resolver::get_table_groups( $match['table_id'] ), $product_id );
 			$inherit      = $current_mode === $mode ? get_post_meta( $product_id, '_specifico_inherit_values', true ) : [];
 			$inherit      = is_array( $inherit ) ? $inherit : [];
 
@@ -1966,13 +1966,19 @@ class Abilities {
 			if ( ! is_array( $attr ) ) {
 				continue;
 			}
-			$out[] = self::attr_row(
+			$row = self::attr_row(
 				! empty( $attr['id'] ) ? sanitize_key( (string) $attr['id'] ) : 'group-' . (int) $group_id . '-row-' . (int) $index,
 				$attr['attributeName'] ?? '',
 				$attr['attributeValue'] ?? '',
 				$attr['attributeType'] ?? 'text',
 				$attr['defaultValue'] ?? ''
 			);
+			// Keep the row's value source (an ACF field) through agent edits.
+			$source = Value_Source::sanitize( $attr['source'] ?? '' );
+			if ( '' !== $source ) {
+				$row['source'] = $source;
+			}
+			$out[] = $row;
 		}
 
 		return $out;
@@ -1991,11 +1997,16 @@ class Abilities {
 	private static function attrs_to_rows( array $attrs ) {
 		$rows = [];
 		foreach ( $attrs as $attr ) {
-			$rows[] = [
+			$row = [
 				'id'    => $attr['id'],
 				'name'  => $attr['attributeName'],
 				'value' => $attr['attributeValue'],
 			];
+			if ( ! empty( $attr['source'] ) ) {
+				// The value is then only the fallback for products whose source is empty.
+				$row['source'] = $attr['source'];
+			}
+			$rows[] = $row;
 		}
 		return $rows;
 	}
@@ -2073,11 +2084,15 @@ class Abilities {
 		foreach ( $groups as $gi => $group ) {
 			$rows = [];
 			foreach ( (array) ( $group['inputGroups'] ?? [] ) as $ri => $row ) {
-				$rows[] = [
+				$item_row = [
 					'key'   => Mapping_Resolver::row_key( $row, $gi, $ri ),
 					'label' => (string) ( $row[0]['value'] ?? '' ),
 					'value' => (string) ( $row[1]['value'] ?? '' ),
 				];
+				if ( ! empty( $row[1]['source'] ) ) {
+					$item_row['source'] = (string) $row[1]['source'];
+				}
+				$rows[] = $item_row;
 			}
 
 			$item = [

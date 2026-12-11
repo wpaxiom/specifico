@@ -132,6 +132,11 @@ class Menu {
 				'nonce'   => wp_create_nonce( 'wp_rest' ),
 				'version' => SPECIFICO_ASSETS,
 				'groups'  => get_option( '_specifico_groups', 0 ) < 10 ? get_option( '_specifico_groups', 0 ) : 10,
+				// Product fields a row can read its value from (ACF for now).
+				'sources' => array(
+					'acf'    => \WpAxiom\Specifico\Value_Source::acf_active(),
+					'fields' => \WpAxiom\Specifico\Value_Source::acf_fields(),
+				),
 			) );
 		}
 

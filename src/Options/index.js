@@ -247,10 +247,21 @@ const Options = () => {
     }
 
     // The rows the variation editor offers: labels and product-level values
-    // come from whichever table this product renders.
+    // come from whichever table this product renders. In Inherit mode the
+    // product value is the inherit value, not the shared table default, so
+    // the placeholders show what an empty variation field falls back to.
     const effectiveGroups = overrideMode === 'custom'
         ? accordions
-        : (Array.isArray(inherited?.groups) ? inherited.groups : []);
+        : (Array.isArray(inherited?.groups) ? inherited.groups.map((g, gi) => ({
+            ...g,
+            inputGroups: (g.inputGroups || []).map((row, ri) => {
+                const value = inheritValues[gi]?.[ri];
+                if (value === undefined || !row[1]) {
+                    return row;
+                }
+                return [row[0], { ...row[1], value }, ...row.slice(2)];
+            }),
+        })) : []);
 
     return (
         <div className="font-['Nunito'] text-sm text-[#54546A]">
@@ -405,8 +416,11 @@ const InheritPreview = ({ inherited, inheritValues, onInheritValueChange }) => {
                             <div className="flex flex-col gap-2">
                                 {(g.inputGroups || []).map((row, ri) => (
                                     <div key={ri} className="grid grid-cols-[140px_1fr] gap-2.5 items-center">
-                                        <span className="font-semibold text-[13px] text-[#A2A2B4] bg-[#F5F5F9] px-[11px] py-2 rounded-lg truncate" title={row[0]?.value}>
-                                            {row[0]?.value}
+                                        <span className="flex items-center gap-1.5 min-w-0 font-semibold text-[13px] text-[#A2A2B4] bg-[#F5F5F9] px-[11px] py-2 rounded-lg" title={row[0]?.value}>
+                                            <span className="truncate">{row[0]?.value}</span>
+                                            {row[1]?.sourced && (inheritValues[gi]?.[ri] ?? row[1].value) === row[1].value && (
+                                                <span className="flex-none font-bold text-[10px] tracking-[0.06em] text-[#6B66F7] bg-[#EDEBFF] px-1.5 py-px rounded" title={ __( "This value comes from the product's ACF field.", 'specifico' ) }>ACF</span>
+                                            )}
                                         </span>
                                         <input
                                             type="text"
@@ -419,7 +433,7 @@ const InheritPreview = ({ inherited, inheritValues, onInheritValueChange }) => {
                             </div>
                         </div>
                     ))}
-                    <div className="mt-3 font-medium text-[11.5px] text-[#9A9AAE]">{ __( 'Labels are locked to the mapped table. Edit values here to override them for this product only.', 'specifico' ) }</div>
+                    <div className="mt-3 font-medium text-[11.5px] text-[#9A9AAE]">{ __( 'Labels are locked to the mapped table. Edit values here to override them for this product only.', 'specifico' ) }{ previewGroups.some( ( g ) => ( g.inputGroups || [] ).some( ( r ) => r[1]?.sourced ) ) ? ' ' + __( "Rows marked ACF show the product's ACF field. Leave them unchanged to keep following the field.", 'specifico' ) : '' }</div>
                 </div>
             )}
         </div>
@@ -626,7 +640,7 @@ const VariationValues = ({ variations, activeVariation, onSelectVariation, group
                                             value={values[rowKey] ?? ''}
                                             placeholder={row[1]?.value || ''}
                                             onChange={(e) => onChange(rowKey, e.target.value)}
-                                            className={META_FIELD}
+                                            className={META_FIELD + ' placeholder:!text-[#A2A2B4]'}
                                         />
                                     </div>
                                     );

@@ -58,6 +58,15 @@ class Shortcode {
 			return '';
 		}
 
+		// Same rule as the product tab: a product with specifications switched
+		// off shows no table.
+		$enabled = 'yes' === get_post_meta( $product_id, '_specifico_spec', true );
+
+		/** This filter is documented in includes/Frontend/Tab.php */
+		if ( ! apply_filters( 'specifico_show_table', $enabled, $product_id ) ) {
+			return '';
+		}
+
 		ob_start();
 		Renderer::render( $product_id );
 		return ob_get_clean();

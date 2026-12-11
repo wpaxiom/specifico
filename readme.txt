@@ -7,7 +7,7 @@ Tested up to: 7.1
 WC requires at least: 6.3
 WC tested up to: 11.3
 Requires PHP: 7.4
-Stable tag: 1.0.11
+Stable tag: 1.0.12
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -48,6 +48,7 @@ The [Specifico tutorials playlist](https://www.youtube.com/playlist?list=PLZjTQO
 * Theme template override - copy the bundled table template into your theme to fully control the markup.
 * Developer hooks to filter the groups, labels, values, tab title, table classes, and to inject markup before/after the table.
 * Schema.org structured data - specifications are added to the product's `Product` JSON-LD as `additionalProperty` entries, helping search engines understand your product specs.
+* Advanced Custom Fields (ACF) support - a group row can read its value from an ACF field, so each product shows the data you already keep in ACF without typing it again. The typed value stays as the fallback.
 * WPML and Polylang support - translate labels and default values while keeping product-specific specification values with each translated product.
 * AI agent tools over MCP - with the official MCP Adapter plugin, AI agents such as Claude Code can read and manage your groups, tables, mapping rules and product specifications. Off by default, and an agent can only do what its WordPress user is allowed to do. Needs WordPress 6.9 or later.
 * Built for WooCommerce and compatible with HPOS (High-Performance Order Storage).
@@ -55,7 +56,7 @@ The [Specifico tutorials playlist](https://www.youtube.com/playlist?list=PLZjTQO
 = How to Use =
 After activating the plugin (WooCommerce must be active), you'll find Specifico under its own admin menu. The typical workflow:
 
-1. **Create attribute groups** - Go to *Specifico → Groups* and add a group (for example, "Dimensions"). Add the attributes that belong to it, such as Height, Width, and Weight.
+1. **Create attribute groups** - Go to *Specifico → Groups* and add a group (for example, "Dimensions"). Add the attributes that belong to it, such as Height, Width, and Weight. If Advanced Custom Fields is active, each attribute can read its value from an ACF field under "Value from".
 2. **Build a specification table** - Go to *Specifico → Specifications* and create a table. Add one or more groups to it to assemble the full set of specs for a type of product.
 3. **Map tables to products** - Go to *Specifico → Mapping* and create rules that assign a specification table to products by category, tag, or specific product ID. Products matching a rule automatically use that table.
 4. **Adjust a single product (optional)** - On the WooCommerce product edit screen, open the *Specification Settings* panel. Enable the Specifications tab, then either inherit the mapped values or switch to "Customize" to set per-product values. For a variable product, choose each variation in the per-variation section and enter only the values that differ; empty fields continue to inherit the product value.
@@ -100,7 +101,7 @@ Yes. Use the `[specifico]` shortcode to render the current product's table anywh
 Yes. Copy the bundled `templates/specification-table.php` into your theme at `yourtheme/specifico/specification-table.php` and edit it there. Your override is used automatically and survives plugin updates. It works with both classic and block themes.
 
 = Are there developer hooks? =
-Yes. Specifico provides filters and actions to customize the table programmatically, including `specifico_table_groups`, `specifico_tab_title`, `specifico_show_table`, `specifico_table_classes`, `specifico_row_label`, `specifico_row_value`, and the `specifico_before_table` / `specifico_after_table` actions. The `specifico_ai_agents_enabled` filter forces the AI agents setting on or off.
+Yes. Specifico provides filters and actions to customize the table programmatically, including `specifico_table_groups`, `specifico_tab_title`, `specifico_show_table`, `specifico_table_classes`, `specifico_row_label`, `specifico_row_value`, and the `specifico_before_table` / `specifico_after_table` actions. The `specifico_ai_agents_enabled` filter forces the AI agents setting on or off. The `specifico_source_types` and `specifico_source_value` filters add value sources beyond ACF.
 
 = Does Specifico add structured data for search engines? =
 Yes. When a product's Specifications are enabled, Specifico adds each specification to the product's existing `Product` structured data (JSON-LD) as `additionalProperty` entries. It enriches WooCommerce's structured data rather than emitting a separate block, so there is only one Product entity per page. Developers can adjust or disable it with the `specifico_structured_data` filter.
@@ -122,6 +123,9 @@ For example, a product's specifications are added to the `Product` JSON-LD like 
     </script>
 
 You can verify the output with Google's Rich Results Test or the Schema Markup Validator.
+
+= Can Specifico read values from Advanced Custom Fields? =
+Yes. With ACF or ACF Pro active, open a group in *Specifico → Groups* and choose an ACF field under "Value from" on any row. Each product that inherits the table then shows its own value for that field. The value typed on the row is used when a product's field is empty, and a value entered on the product itself still wins. Text, text area, number, range, email, URL, select, radio, button group, checkbox and true/false fields are supported. Products set to "Customize for this product" keep their own values and do not read ACF.
 
 = Does Specifico work with WPML or Polylang? =
 Yes. Specification tables and attribute groups are shared across languages, and their labels and default values are translated as strings: open WPML String Translation or Polylang's Languages > Translations screen and filter by "Specifico". Per-product values are translated with the product itself, and translated products keep the table their mapping rule assigns.
@@ -160,6 +164,26 @@ To build the plugin from source:
 3. `npm run build` - compile `src/` and `assets/src/` into `build/` and `assets/dist/`.
 
 == Changelog ==
+
+= 1.0.12 =
+* New: Advanced Custom Fields (ACF) support. A group row can take its value from an ACF field: open the group in Specifico → Groups and pick the field under "Value from". Every product that inherits the table then shows its own value for that field, with nothing copied or typed twice.
+* New: The value typed on the row stays as the fallback for products whose ACF field is empty.
+* New: Supported ACF field types are text, text area, number and range (with their prepend and append text), email, URL, select, radio, button group, checkbox and true/false. Works with ACF and ACF Pro.
+* New: Rows that read an ACF field carry an ACF badge in the product editor. A value entered on the product or on a variation still wins over the field.
+* New: ACF values show everywhere the table does: the Specifications tab, the `[specifico]` shortcode, product comparison and structured data.
+* Improve: JSON export and import, and the AI agent tools, keep a row's ACF link.
+* New: Import from Product Specifications & Comparison for WooCommerce 2.0 and later. The export file its 2.x versions write is detected like the older format: each specification set becomes a table, and each product keeps its own values, shown the way that plugin shows them.
+* New: "Specifications tab" setting (on by default). Switch it off when a Specification Table block in the Single Product template shows the table, so it doesn't appear twice.
+* Fix: The Specification Table and Comparison Table blocks ignored Wide and Full width on the storefront and always sat at the theme's content width. Alignment and the block's class names now reach the page.
+* Fix: The Specification Table block (Current Product) and the `[specifico]` shortcode now respect a product's "Enable specifications" switch, like the tab does.
+* Fix: In the Single Product template, the Specification Table block no longer asks you to pick a table. Current Product works there.
+* Fix: The Specification Table block now loads the same template as the Specifications tab and the `[specifico]` shortcode, so a theme copy at `yourtheme/specifico/specification-table.php` changes the block too.
+* Fix: In the product editor, the per-variation fields showed the table's shared defaults as placeholders. In "Inherit from mapping" mode they now show the product's own values, which is what an empty variation field falls back to.
+* Fix: On variable products with custom (non-global) attributes, the table didn't start on the default variation's values. It now does, as it already did for global attributes.
+* Fix: The per-variation placeholders were dark enough to read as typed values. They are lighter now.
+* New: A "Default" table style: hairline rows, shaded group headings and lighter labels, with colors taken from your theme's text color so it also works on dark themes.
+* Fix: Until Specifico → Settings was saved once, specification tables had no style and no group headings, so a new store (or one that had only imported data from another plugin) showed a plain list of rows. Such stores now get the Default style with group headings on, and the Settings screen shows those values.
+* Dev: New `specifico_source_types` and `specifico_source_value` filters for adding other value sources.
 
 = 1.0.11 =
 * Fix: In "Inherit from mapping" mode, updating a product saved every row of its table, so later changes to the mapped table or its groups no longer reached that product. Now only the values you change are saved, and every other row keeps following the table.
@@ -246,6 +270,9 @@ To build the plugin from source:
 * Initial release.
 
 == Upgrade Notice ==
+
+= 1.0.12 =
+Adds Advanced Custom Fields support: specification rows can read their values from each product's ACF fields.
 
 = 1.0.11 =
 Fixes products in Inherit mode no longer following changes to their mapped table after the first update. Recommended for all users.

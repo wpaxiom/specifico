@@ -111,6 +111,12 @@ class Mapping_Resolver {
 			// (translated with the product itself) are never passed through.
 			$groups         = Multilingual::translate_groups( $groups );
 			$inherit_values = get_post_meta( $product_id, '_specifico_inherit_values', true );
+			if ( is_array( $inherit_values ) ) {
+				$inherit_values = Value_Source::drop_stale_overrides( $groups, $inherit_values );
+			}
+			// Rows linked to a value source (an ACF field) read it here, so a
+			// product value typed in the metabox still wins below.
+			$groups = Value_Source::apply( $groups, $product_id );
 
 			if ( is_array( $inherit_values ) && ! empty( $groups ) ) {
 				foreach ( $inherit_values as $gi => $rows ) {
@@ -409,7 +415,10 @@ class Mapping_Resolver {
 
 		// A partial default does not select a variation in WooCommerce, so it
 		// must not select one in the specification table either.
-		$variation_attributes = array_keys( $product->get_variation_attributes() );
+		// Custom (non-taxonomy) attributes come back under their display
+		// name ("Capacity") while WooCommerce saves defaults under the
+		// sanitized key ("capacity"), so compare sanitized keys.
+		$variation_attributes = array_map( 'sanitize_title', array_keys( $product->get_variation_attributes() ) );
 		if ( empty( $defaults ) || array_diff( $variation_attributes, array_keys( $defaults ) ) ) {
 			return 0;
 		}
@@ -465,7 +474,8 @@ class Mapping_Resolver {
 	 *     'id'          => group post ID,
 	 *     'title'       => group label,
 	 *     'inputGroups' => [
-	 *       [ ['id' => 1, 'value' => attrName], ['id' => 2, 'value' => attrValue] ],
+	 *       [ ['id' => 1, 'key' => rowKey, 'value' => attrName],
+	 *         ['id' => 2, 'value' => attrValue, 'source' => 'acf:field_x' (optional)] ],
 	 *       ...
 	 *     ],
 	 *   ]
@@ -500,6 +510,12 @@ class Mapping_Resolver {
 						'id'    => 2,
 						'value' => $attr['attributeValue'] ?? '',
 					];
+					// Where a product reads this row's value from; the typed
+					// value above is the fallback. See Value_Source.
+					$source = Value_Source::sanitize( $attr['source'] ?? '' );
+					if ( '' !== $source ) {
+						$input_groups[ $key ][1]['source'] = $source;
+					}
 				}
 			}
 

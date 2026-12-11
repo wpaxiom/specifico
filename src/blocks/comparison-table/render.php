@@ -1,6 +1,6 @@
 <?php
 /**
- * Comparison Table — server-side render.
+ * Comparison Table: server-side render.
  *
  * Resolves the compared products from the block attributes (or the
  * `?specifico_compare=` query var) and echoes the comparison table.
@@ -37,9 +37,14 @@ if ( ! Comparison::is_enabled() ) {
 
 $specifico_ids = Comparison::parse_ids( $specifico_raw );
 
+// The block wrapper carries the alignment (Wide, Full) and the block's class names;
+// without it the comparison always sits at the theme's content width.
+echo '<div ' . get_block_wrapper_attributes() . '>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- get_block_wrapper_attributes() escapes its output.
+
 if ( empty( $specifico_ids ) ) {
 	echo '<div class="specifico-compare-empty">' . esc_html__( 'No products selected to compare.', 'specifico' ) . '</div>';
-	return;
+} else {
+	echo Comparison::get_html( $specifico_ids ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Fully escaped inside the comparison template.
 }
 
-echo Comparison::get_html( $specifico_ids ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Fully escaped inside the comparison template.
+echo '</div>';

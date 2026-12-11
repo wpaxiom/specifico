@@ -33,7 +33,7 @@ const TrashIcon = () => (
 );
 
 /**
- * Import card — uploads a JSON file, detects Specifico vs competitor (dornaweb)
+ * Import card: uploads a JSON file, detects Specifico vs competitor (dornaweb)
  * format, previews totals, then imports in small batches with a progress bar so
  * large datasets don't hit a PHP timeout.
  */
@@ -355,7 +355,7 @@ const ImportCard = ( { loading = false } ) => {
                                 <>
                                 <div className="font-semibold text-[12.5px] text-[#b45309] mt-3 flex items-center gap-1.5"><span className="w-1.5 h-1.5 rounded-full bg-[#b45309] flex-none" />{
                                     /* translators: %s: number of products skipped. */
-                                    sprintf( _n( '%s product skipped — no matching product found.', '%s products skipped — no matching product found.', result.skipped.products, 'specifico' ), result.skipped.products )
+                                    sprintf( _n( '%s product skipped: no matching product found.', '%s products skipped: no matching product found.', result.skipped.products, 'specifico' ), result.skipped.products )
                                 }</div>
                                 </>
                             ) }
@@ -363,7 +363,7 @@ const ImportCard = ( { loading = false } ) => {
                                 <>
                                 <div className="font-semibold text-[12.5px] text-[#b45309] mt-1.5 flex items-center gap-1.5"><span className="w-1.5 h-1.5 rounded-full bg-[#b45309] flex-none" />{
                                     /* translators: %s: number of mapping values skipped. */
-                                    sprintf( _n( '%s mapping value skipped — category/tag/product not found.', '%s mapping values skipped — category/tag/product not found.', result.skipped.mapping_values, 'specifico' ), result.skipped.mapping_values )
+                                    sprintf( _n( '%s mapping value skipped: category/tag/product not found.', '%s mapping values skipped: category/tag/product not found.', result.skipped.mapping_values, 'specifico' ), result.skipped.mapping_values )
                                 }</div>
                                 </>
                             ) }

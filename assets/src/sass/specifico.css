@@ -66,6 +66,68 @@
 }
 
 /* ==========================================================================
+   Default table style (Settings → Table style → "Default")
+
+   What a store shows before it picks a style. Hairlines split the rows, group
+   headings sit on a light band, and labels are a shade lighter than values.
+   Every colour is mixed from the theme's text colour, so the table reads on
+   light and dark themes alike. Browsers without color-mix() keep the rgba()
+   line above each one.
+   ========================================================================== */
+.specifico-table.specifico-default {
+    width: 100%;
+    margin: 0 0 1.5em;
+    border: 0;
+    border-collapse: collapse;
+    border-spacing: 0;
+}
+
+.specifico-table.specifico-default th,
+.specifico-table.specifico-default td {
+    padding: 0.85em 1.25em;
+    border: 0;
+    border-bottom: 1px solid rgba(0, 0, 0, 0.1);
+    border-bottom: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+    background: transparent;
+    /* Not "start": postcss-preset-env rewrites that to "left", which breaks
+       right-to-left stores. Headings would otherwise centre. */
+    text-align: inherit;
+    vertical-align: top;
+    /* "break-word", not "anywhere": only a word too long for its cell breaks,
+       and the column keeps its width instead of splitting labels mid-word. */
+    overflow-wrap: break-word;
+}
+
+.specifico-table.specifico-default thead th {
+    background: rgba(0, 0, 0, 0.04);
+    background: color-mix(in srgb, currentColor 5%, transparent);
+    font-weight: 600;
+}
+
+/* With group headings off, the first row has no band above it, so it gets
+   its own top rule. */
+.specifico-table.specifico-default > tbody:first-child > tr:first-child > td {
+    border-top: 1px solid rgba(0, 0, 0, 0.1);
+    border-top: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+}
+
+.specifico-table.specifico-default tbody td:first-child {
+    width: 35%;
+    color: color-mix(in srgb, currentColor 72%, transparent);
+}
+
+@media (max-width: 600px) {
+    .specifico-table.specifico-default th,
+    .specifico-table.specifico-default td {
+        padding: 0.75em 0.6em;
+    }
+
+    .specifico-table.specifico-default tbody td:first-child {
+        width: 40%;
+    }
+}
+
+/* ==========================================================================
    Custom table style (Settings → Table style → "Custom")
 
    Every property reads from a CSS custom property with a neutral fallback, so
@@ -156,7 +218,7 @@
 
 /* Add-to-compare button.
    It carries the theme's button classes (button / alt / wp-element-button) and
-   inherits their visual design — color, padding, radius, font. We touch LAYOUT
+   inherits their visual design: color, padding, radius, font. We touch LAYOUT
    only, never colors/padding/borders, and we do NOT restructure form.cart (that
    disturbs the quantity field).
 
@@ -164,7 +226,7 @@
    button. That form is often a flex/grid column, where a plain `width:auto`
    STRETCHES a flex item to full width. Giving the button a definite width
    keyword (`fit-content`) stops the stretch on its own, so it stays its natural
-   size — no form-level flex needed. */
+   size, with no form-level flex needed. */
 .specifico-compare-btn {
     display: inline-flex !important;
     align-items: center;
@@ -185,7 +247,7 @@
     margin: 12px 0 0 0 !important;
 }
 
-/* On shop/archive cards the button is NOT next to add-to-cart — it sits on its
+/* On shop/archive cards the button is NOT next to add-to-cart. It sits on its
    own line inside a card that is usually centered. Drop the single-page left
    offset and center it so it reads as part of the card instead of hanging off
    the left edge. */

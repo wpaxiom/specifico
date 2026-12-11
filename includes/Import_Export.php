@@ -4,8 +4,9 @@
  *
  * Builds a portable JSON export of all Specifico data (tables, groups, mapping,
  * settings and optional per-product specification overrides), and imports it
- * back — either from Specifico's own format or from the competitor "Product
- * Specifications" (dornaweb) plugin export, auto-detected on import.
+ * back, either from Specifico's own format or from the competitor "Product
+ * Specifications" (dornaweb) plugin export (its table list before 2.0 or its 2.x
+ * package), auto-detected on import.
  *
  * Cross-references between posts (table -> group, mapping -> table, product ->
  * group) are stored as slug-based refs on export and remapped to freshly
@@ -30,7 +31,7 @@ class Import_Export {
 	const FORMAT_VERSION = 2;
 
 	/**
-	 * WooCommerce log source — view under WooCommerce > Status > Logs.
+	 * WooCommerce log source: view under WooCommerce > Status > Logs.
 	 */
 	const LOG_SOURCE = 'specifico';
 
@@ -356,9 +357,16 @@ class Import_Export {
 			return 'specifico';
 		}
 
-		// dornaweb export is a flat list of tables, each with a `skleton` group list.
+		// dornaweb export before 2.0 is a flat list of tables, each with a `skleton` group list.
 		if ( is_array( $data ) && isset( $data[0] ) && is_array( $data[0] )
 			&& ( isset( $data[0]['skleton'] ) || isset( $data[0]['table-slug'] ) ) ) {
+			return 'dornaweb';
+		}
+
+		// From 2.0 ("Product Specifications & Comparison for WooCommerce") it is a package
+		// with specifications, sets and values sections. Same plugin, same message.
+		if ( is_array( $data ) && 'product-specifications' === ( $data['format'] ?? '' )
+			&& isset( $data['sections'] ) && is_array( $data['sections'] ) ) {
 			return 'dornaweb';
 		}
 
@@ -430,7 +438,7 @@ class Import_Export {
 	 * Begin a chunked import: detect + normalize the payload into a canonical
 	 * job, persist it (plus initial progress state) under a session id, and
 	 * return the totals so the UI can render a progress bar. No data is written
-	 * yet — call step_import() repeatedly to do the work in small batches.
+	 * yet: call step_import() repeatedly to do the work in small batches.
 	 *
 	 * @param array $data Decoded JSON.
 	 * @return array { session, format, totals } or { error, format }.
@@ -517,7 +525,7 @@ class Import_Export {
 				self::advance( $state );
 				break;
 
-			default: // groups | tables | products — chunked.
+			default: // groups | tables | products, chunked.
 				$items = $job[ $phase ];
 				$end   = min( $state['cursor'] + self::CHUNK, count( $items ) );
 				for ( ; $state['cursor'] < $end; $state['cursor']++ ) {
@@ -638,7 +646,7 @@ class Import_Export {
 	}
 
 	/**
-	 * Specifico's own export is already canonical — just normalize array keys.
+	 * Specifico's own export is already canonical: just normalize array keys.
 	 */
 	private static function normalize_specifico( $data ) {
 		return [
@@ -656,6 +664,10 @@ class Import_Export {
 	 * de-duplicating groups by slug across tables.
 	 */
 	private static function normalize_dornaweb( $data ) {
+		if ( isset( $data['sections'] ) && is_array( $data['sections'] ) ) {
+			return self::normalize_dornaweb_package( $data );
+		}
+
 		$groups_by_slug = [];
 		$tables         = [];
 		$products       = [];
@@ -746,6 +758,372 @@ class Import_Export {
 			'settings' => null,
 			'products' => $products,
 		];
+	}
+
+	/**
+	 * Convert a dornaweb 2.x package ("Product Specifications & Comparison for
+	 * WooCommerce" 2.0 and later) into our canonical job structure.
+	 *
+	 * The package holds three sections: specifications (slug, name, type, options,
+	 * default), sets (each owning its groups, which list specifications) and values
+	 * (per product: the set it uses and a value per specification). Each set becomes
+	 * a table and each of its visible groups a Specifico group. A product gets its own
+	 * customized table with the values it had, formatted the way that plugin shows
+	 * them. Rows without a value stay out, as they do on that plugin's storefront.
+	 *
+	 * @param array $data Decoded package.
+	 * @return array Canonical import data.
+	 */
+	private static function normalize_dornaweb_package( $data ) {
+		$sections = $data['sections'];
+
+		$specs = [];
+		foreach ( (array) ( $sections['specifications'] ?? [] ) as $spec ) {
+			if ( is_array( $spec ) && isset( $spec['slug'] ) && '' !== (string) $spec['slug'] ) {
+				$specs[ (string) $spec['slug'] ] = $spec;
+			}
+		}
+
+		$groups = [];
+		$tables = [];
+		$sets   = [];
+
+		foreach ( (array) ( $sections['sets'] ?? [] ) as $set ) {
+			if ( ! is_array( $set ) ) {
+				continue;
+			}
+			$set_slug = sanitize_title( $set['slug'] ?? $set['title'] ?? '' );
+			if ( ! $set_slug ) {
+				continue;
+			}
+
+			$set_groups = [];
+			foreach ( (array) ( $set['groups'] ?? [] ) as $group ) {
+				if ( ! is_array( $group ) || false === ( $group['visible'] ?? true ) ) {
+					continue;
+				}
+				$label = (string) ( $group['label'] ?? '' );
+				// Groups belong to their set in that plugin, so the set's slug keeps two
+				// sets' "General" groups apart.
+				$group_slug = sanitize_title( $set_slug . '-' . ( $group['key'] ?? $label ) );
+
+				$group_specs = [];
+				$attr        = [];
+				foreach ( (array) ( $group['items'] ?? [] ) as $item ) {
+					$spec = $specs[ (string) ( $item['specification'] ?? '' ) ] ?? null;
+					if ( ! $spec || false === ( $item['visible'] ?? true ) ) {
+						continue;
+					}
+					$group_specs[] = $spec;
+					$default       = self::dornaweb_value( $spec['default'] ?? null, $spec, 0, false );
+					$attr[]        = [
+						'attributeName'  => (string) ( $spec['name'] ?? $spec['slug'] ),
+						'attributeValue' => $default,
+						'attributeType'  => self::map_dornaweb_type( $spec['type'] ?? '' ),
+						'defaultValue'   => $default,
+					];
+				}
+				if ( ! $group_specs ) {
+					continue;
+				}
+
+				$groups[ $group_slug ] = [
+					'ref'   => self::ref( 'group', $group_slug ),
+					'title' => '' !== $label ? $label : $group_slug,
+					'slug'  => $group_slug,
+					'attr'  => $attr,
+				];
+				$set_groups[] = [
+					'ref'   => self::ref( 'group', $group_slug ),
+					'label' => $label,
+					'specs' => $group_specs,
+				];
+			}
+
+			$sets[ $set_slug ] = $set_groups;
+			$tables[]          = [
+				'ref'    => self::ref( 'table', $set_slug ),
+				'title'  => (string) ( $set['title'] ?? $set_slug ),
+				'slug'   => $set_slug,
+				'status' => 'publish' === ( $set['status'] ?? 'publish' ) ? 1 : 0,
+				'groups' => array_map(
+					static function ( $g ) {
+						return [ 'ref' => $g['ref'], 'label' => $g['label'] ];
+					},
+					$set_groups
+				),
+			];
+		}
+
+		$products = [];
+		foreach ( (array) ( $sections['values'] ?? [] ) as $entry ) {
+			if ( ! is_array( $entry ) ) {
+				continue;
+			}
+			$set_groups = $sets[ sanitize_title( $entry['set'] ?? '' ) ] ?? null;
+			if ( null === $set_groups ) {
+				continue;
+			}
+
+			// That plugin finds a product by SKU first, then by slug. Do the same, and
+			// carry the slug forward, which is what write_product() matches on.
+			$object     = (array) ( $entry['object'] ?? [] );
+			$slug       = (string) ( $object['slug'] ?? '' );
+			$product_id = 0;
+			$by_sku     = ! empty( $object['sku'] ) && function_exists( 'wc_get_product_id_by_sku' ) ? (int) wc_get_product_id_by_sku( (string) $object['sku'] ) : 0;
+			if ( $by_sku ) {
+				$product_id = $by_sku;
+				$slug       = (string) get_post_field( 'post_name', $by_sku );
+			} elseif ( '' !== $slug ) {
+				$post       = get_page_by_path( $slug, OBJECT, 'product' );
+				$product_id = $post ? (int) $post->ID : 0;
+			}
+
+			$values  = (array) ( $entry['values'] ?? [] );
+			$cgroups = [];
+			foreach ( $set_groups as $g ) {
+				$rows = [];
+				foreach ( $g['specs'] as $spec ) {
+					$value = self::dornaweb_value( $values[ (string) $spec['slug'] ] ?? null, $spec, $product_id );
+					if ( '' === $value ) {
+						continue;
+					}
+					$rows[] = [
+						[ 'id' => 1, 'value' => (string) ( $spec['name'] ?? $spec['slug'] ) ],
+						[ 'id' => 2, 'value' => $value ],
+					];
+				}
+				if ( $rows ) {
+					$cgroups[] = [
+						'id'          => 0,
+						'ref'         => $g['ref'],
+						'title'       => $g['label'],
+						'inputGroups' => $rows,
+					];
+				}
+			}
+
+			$products[] = [
+				'match'            => [ 'by' => 'slug', 'value' => $slug ],
+				'spec'             => 'yes',
+				'override'         => 'custom',
+				'groups'           => $cgroups,
+				'inherit_values'   => [],
+				'variation_values' => [],
+			];
+		}
+
+		return [
+			'format'   => 'dornaweb',
+			'groups'   => array_values( $groups ),
+			'tables'   => $tables,
+			'mapping'  => [],
+			'settings' => null,
+			'products' => $products,
+		];
+	}
+
+	/**
+	 * One dornaweb 2.x value as the text that plugin shows for it.
+	 *
+	 * @param mixed $raw        The exported value (its shape depends on the type).
+	 * @param array $spec       The specification: type and options.
+	 * @param int   $product_id Product on this site, for types that read product data.
+	 * @param bool  $html       Links as anchors (true) or as "label: url" text (false).
+	 * @return string Empty when there is nothing to show.
+	 */
+	private static function dornaweb_value( $raw, $spec, $product_id, $html = true ) {
+		$options = is_array( $spec['options'] ?? null ) ? $spec['options'] : [];
+
+		switch ( (string) ( $spec['type'] ?? 'text' ) ) {
+			case 'woocommerce':
+				// Not stored: that plugin reads it from the product when it shows it.
+				return self::dornaweb_product_data( $options, $product_id );
+
+			case 'true_false':
+				if ( ! is_bool( $raw ) && ! in_array( $raw, [ 0, 1, '0', '1', 'yes', 'no' ], true ) ) {
+					return '';
+				}
+				$labels = explode( '|', (string) ( $options['labels'] ?? '' ), 2 );
+				$yes    = trim( $labels[0] ?? '' );
+				$no     = trim( $labels[1] ?? '' );
+				if ( '' === $yes || '' === $no ) {
+					$yes = __( 'Yes', 'specifico' );
+					$no  = __( 'No', 'specifico' );
+				}
+				return in_array( $raw, [ true, 1, '1', 'yes' ], true ) ? $yes : $no;
+
+			case 'unit':
+				return self::dornaweb_number( $raw, $options );
+
+			case 'date':
+				return self::dornaweb_date( $raw, $options );
+
+			case 'link':
+				$url   = is_array( $raw ) ? ( $raw['url'] ?? '' ) : $raw;
+				$label = is_array( $raw ) && is_string( $raw['label'] ?? null ) ? trim( $raw['label'] ) : '';
+				if ( ! is_string( $url ) || '' === trim( $url ) ) {
+					return '';
+				}
+				if ( ! $html ) {
+					return '' === $label ? $url : $label . ': ' . $url;
+				}
+				return '<a href="' . esc_url( $url ) . '">' . esc_html( '' === $label ? $url : $label ) . '</a>';
+
+			case 'document':
+				// The export names files in the old site's uploads, which this site
+				// doesn't have, so keep each file's label (or its name) as text.
+				$names = [];
+				foreach ( (array) $raw as $file ) {
+					if ( is_array( $file ) ) {
+						$names[] = ! empty( $file['label'] ) ? (string) $file['label'] : wp_basename( (string) ( $file['file'] ?? '' ) );
+					}
+				}
+				return implode( ', ', array_filter( $names, 'strlen' ) );
+
+			case 'textarea':
+				// A table row is one line: the paragraph's lines become a list.
+				$lines = preg_split( '/\R/', is_scalar( $raw ) ? (string) $raw : '' );
+				return implode( ', ', array_filter( array_map( 'trim', $lines ), 'strlen' ) );
+
+			default:
+				// text (one value or several), select, and any type added later.
+				if ( is_array( $raw ) ) {
+					$items = array_map(
+						static function ( $v ) {
+							return is_scalar( $v ) && ! is_bool( $v ) ? trim( (string) $v ) : '';
+						},
+						$raw
+					);
+					return implode( ', ', array_filter( $items, 'strlen' ) );
+				}
+				return is_scalar( $raw ) && ! is_bool( $raw ) ? trim( (string) $raw ) : '';
+		}
+	}
+
+	/**
+	 * A dornaweb 2.x number: { value } or a { min, max } range, with a unit id whose
+	 * symbol is in the specification's options. Decimals and thousands separators as
+	 * that plugin applies them. A range is written "1-120 Hz".
+	 */
+	private static function dornaweb_number( $raw, $options ) {
+		if ( ! is_array( $raw ) ) {
+			return '';
+		}
+
+		$symbols = [];
+		foreach ( (array) ( $options['units'] ?? [] ) as $unit ) {
+			if ( is_array( $unit ) && is_string( $unit['id'] ?? null ) && is_string( $unit['symbol'] ?? null ) ) {
+				$symbols[ $unit['id'] ] = $unit['symbol'];
+			}
+		}
+		$default = is_string( $options['default_unit'] ?? null ) && isset( $symbols[ $options['default_unit'] ] )
+			? $options['default_unit']
+			: (string) array_key_first( $symbols );
+		$unit    = is_string( $raw['unit'] ?? null ) && '' !== $raw['unit'] ? sanitize_text_field( $raw['unit'] ) : $default;
+
+		$number = static function ( $v ) {
+			return is_numeric( $v ) ? (float) $v : null;
+		};
+		if ( array_key_exists( 'value', $raw ) ) {
+			$from = $number( $raw['value'] );
+			$to   = null;
+		} else {
+			$min  = $number( $raw['min'] ?? null );
+			$max  = $number( $raw['max'] ?? null );
+			$from = $min ?? $max;
+			$to   = ( null !== $min && null !== $max ) ? $max : null;
+		}
+		if ( null === $from ) {
+			return '';
+		}
+
+		$decimals  = is_int( $options['decimals'] ?? null ) ? max( 0, min( 4, $options['decimals'] ) ) : 0;
+		$thousands = false !== ( $options['thousands'] ?? true );
+		$point     = substr( str_replace( '&nbsp;', ' ', number_format_i18n( 0.5, 1 ) ), 1, -1 );
+		$format    = static function ( $n ) use ( $decimals, $thousands, $point ) {
+			$s = $thousands
+				? str_replace( '&nbsp;', ' ', number_format_i18n( $n, $decimals ) )
+				: number_format( $n, $decimals, $point, '' );
+			if ( $decimals > 0 ) {
+				// Trailing zeros go, and the decimal point with them when nothing is left.
+				$s = rtrim( $s, '0' );
+				if ( substr( $s, -strlen( $point ) ) === $point ) {
+					$s = substr( $s, 0, -strlen( $point ) );
+				}
+			}
+			return $s;
+		};
+
+		$text   = $format( $from ) . ( null !== $to ? '-' . $format( $to ) : '' );
+		$symbol = $symbols[ $unit ] ?? $unit;
+		return '' === $symbol ? $text : $text . ' ' . $symbol;
+	}
+
+	/**
+	 * A dornaweb 2.x date: an ISO year, year-month or full date, shown to the
+	 * specification's precision (year, month or day) and never finer than the value.
+	 */
+	private static function dornaweb_date( $raw, $options ) {
+		if ( ! is_string( $raw ) || ! preg_match( '/^(\d{4})(?:-(\d{2}))?(?:-(\d{2}))?$/', trim( $raw ), $m ) ) {
+			return '';
+		}
+		$precision = in_array( $options['precision'] ?? '', [ 'year', 'month', 'day' ], true ) ? $options['precision'] : 'day';
+		$year      = (int) $m[1];
+		$month     = isset( $m[2] ) && '' !== $m[2] ? (int) $m[2] : null;
+		$day       = isset( $m[3] ) && '' !== $m[3] ? (int) $m[3] : null;
+
+		if ( 'year' === $precision || null === $month ) {
+			$format = 'Y';
+			$month  = 1;
+			$day    = 1;
+		} elseif ( 'month' === $precision || null === $day ) {
+			/* translators: date format for a month and year, see https://www.php.net/manual/datetime.format.php */
+			$format = _x( 'F Y', 'date format for a month and year', 'specifico' );
+			$day    = 1;
+		} else {
+			$format = get_option( 'date_format' );
+			$format = is_string( $format ) && '' !== $format ? $format : 'F j, Y';
+		}
+
+		$timestamp = gmmktime( 0, 0, 0, $month, $day, $year );
+		return false === $timestamp ? '' : (string) wp_date( $format, $timestamp, new \DateTimeZone( 'UTC' ) );
+	}
+
+	/**
+	 * A dornaweb 2.x "WooCommerce product data" value, read from the product on this
+	 * site, since that plugin never stores it.
+	 */
+	private static function dornaweb_product_data( $options, $product_id ) {
+		$product = $product_id && function_exists( 'wc_get_product' ) ? wc_get_product( $product_id ) : null;
+		if ( ! $product ) {
+			return '';
+		}
+
+		$source = (string) ( $options['source'] ?? '' );
+		$name   = (string) ( $options['name'] ?? '' );
+
+		switch ( $source ) {
+			case 'sku':
+				return (string) $product->get_sku();
+			case 'global_unique_id':
+				return method_exists( $product, 'get_global_unique_id' ) ? (string) $product->get_global_unique_id() : '';
+			case 'weight':
+				return '' !== (string) $product->get_weight() ? wc_format_weight( $product->get_weight() ) : '';
+			case 'dimensions':
+				return $product->has_dimensions() ? wc_format_dimensions( $product->get_dimensions( false ) ) : '';
+			case 'length':
+			case 'width':
+			case 'height':
+				$size = $product->{ 'get_' . $source }();
+				return '' !== (string) $size ? wc_format_localized_decimal( $size ) . ' ' . get_option( 'woocommerce_dimension_unit' ) : '';
+			case 'taxonomy':
+				$terms = '' !== $name ? get_the_terms( $product->get_id(), $name ) : false;
+				return is_array( $terms ) ? implode( ', ', wp_list_pluck( $terms, 'name' ) ) : '';
+			case 'attribute':
+				return '' !== $name ? (string) $product->get_attribute( $name ) : '';
+		}
+		return '';
 	}
 
 	/**
@@ -1049,13 +1427,21 @@ class Import_Export {
 	private static function sanitize_attr( $attr ) {
 		$out = [];
 		foreach ( (array) $attr as $row ) {
-			$out[] = [
+			$clean = [
 				'id'             => ! empty( $row['id'] ) ? sanitize_key( (string) $row['id'] ) : sanitize_key( wp_generate_uuid4() ),
 				'attributeName'  => sanitize_text_field( $row['attributeName'] ?? '' ),
 				'attributeValue' => wp_kses_post( $row['attributeValue'] ?? '' ),
 				'attributeType'  => sanitize_text_field( $row['attributeType'] ?? 'text' ),
 				'defaultValue'   => wp_kses_post( $row['defaultValue'] ?? '' ),
 			];
+			// ACF field keys carry over between sites that share the field
+			// group (ACF JSON or its own export). Elsewhere the row falls back
+			// to its typed value.
+			$source = Value_Source::sanitize( $row['source'] ?? '' );
+			if ( '' !== $source ) {
+				$clean['source'] = $source;
+			}
+			$out[] = $clean;
 		}
 		return $out;
 	}

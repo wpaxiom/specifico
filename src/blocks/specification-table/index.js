@@ -2,7 +2,7 @@ import { __ } from '@wordpress/i18n';
 import { useBlockProps, InspectorControls } from '@wordpress/block-editor';
 import { PanelBody, SelectControl, Placeholder, Spinner } from '@wordpress/components';
 import { useSelect } from '@wordpress/data';
-import { useState, useEffect } from '@wordpress/element';
+import { useState, useEffect, Fragment } from '@wordpress/element';
 import apiFetch from '@wordpress/api-fetch';
 import metadata from './block.json';
 import './editor.scss';
@@ -62,27 +62,35 @@ const SpecTable = ( { preview, showSub } ) => {
 		<table className={ classes } style={ tableStyle }>
 			{ groups.map( ( group, gi ) => {
 				const rows = Array.isArray( group?.inputGroups ) ? group.inputGroups : [];
+				// Same markup as templates/specification-table.php (a <thead> per
+				// group heading), so the table styles match the storefront.
 				return (
-					<tbody key={ gi }>
+					<Fragment key={ gi }>
 						{ sub && group?.title ? (
-							<tr className="specifico-sub">
-								<th colSpan="2">{ group.title }</th>
-							</tr>
-						) : null }
-						{ rows.map( ( row, ri ) => {
-							const label = row?.[ 0 ]?.value || '';
-							const value = row?.[ 1 ]?.value || '';
-							if ( ! label && ! value ) {
-								return null;
-							}
-							return (
-								<tr key={ ri }>
-									<td>{ label }</td>
-									<td>{ value }</td>
+							<thead>
+								<tr>
+									<th colSpan="2">{ group.title }</th>
 								</tr>
-							);
-						} ) }
-					</tbody>
+							</thead>
+						) : null }
+						{ rows.length ? (
+							<tbody>
+								{ rows.map( ( row, ri ) => {
+									const label = row?.[ 0 ]?.value || '';
+									const value = row?.[ 1 ]?.value || '';
+									if ( ! label && ! value ) {
+										return null;
+									}
+									return (
+										<tr key={ ri }>
+											<td>{ label }</td>
+											<td>{ value }</td>
+										</tr>
+									);
+								} ) }
+							</tbody>
+						) : null }
+					</Fragment>
 				);
 			} ) }
 		</table>
@@ -100,12 +108,21 @@ function SpecificationTableEdit( { attributes, setAttributes } ) {
 		className: 'wp-block-specifico-specification-table',
 	} );
 
-	// Detect if we're on a product page.
-	const postType = useSelect(
-		( select ) => select( 'core/editor' ).getCurrentPostType(),
-		[]
-	);
-	const isProductPage = postType === 'product';
+	// Detect a product context: a product being edited, or the Site Editor's
+	// Single Product template (and per-product "single-product-*" templates),
+	// where the block renders whichever product the page shows.
+	const isProductPage = useSelect( ( select ) => {
+		const editor = select( 'core/editor' );
+		const postType = editor?.getCurrentPostType?.();
+		if ( postType === 'product' ) {
+			return true;
+		}
+		if ( postType === 'wp_template' ) {
+			const slug = String( editor.getEditedPostAttribute?.( 'slug' ) || '' );
+			return slug === 'single-product' || slug.startsWith( 'single-product-' );
+		}
+		return false;
+	}, [] );
 
 	// Fetch available specification tables for the dropdown.
 	useEffect( () => {

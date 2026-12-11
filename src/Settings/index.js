@@ -63,6 +63,9 @@ const Row = ( { title, desc, children, last, top } ) => (
 
 // A style select plus, when set to "Custom", a "Customize appearance" button
 // with a badge that opens the appearance modal.
+// Matches Settings::DEFAULT_STYLE in PHP: the look a store has before it picks one.
+const DEFAULT_TABLE_STYLE = { value: 'default', label: __( 'Default', 'specifico' ) };
+
 const StyleControl = ( { id, value, onChange, items, panelKey, isCustom, getCount, onCustomize } ) => {
     const n = isCustom ? getCount( panelKey ) : 0;
     return (
@@ -102,11 +105,12 @@ const Settings = () => {
     const [ isLoading, setIsLoading ] = useState( true );
 
     const [ enableSubHeading, setEnableSubHeading] = useState( true );
-    const [ styles, setStyles ] = useState({ value: 'style-1', label: __( 'Style 1', 'specifico' ) } );
+    const [ styles, setStyles ] = useState( DEFAULT_TABLE_STYLE );
     const [ customStyles, setCustomStyles ] = useState( {} );
     const [ tabTitle, setTabTitle ] = useState( '' );
     const [ wcAdditionalInfo, setWcAdditionalInfo ] = useState( 'keep' );
 const [ variableAttributeRows, setVariableAttributeRows ] = useState( true );
+    const [ showTab, setShowTab ] = useState( true );
 
     // AI agent tools (MCP). Off by default; merchants opt in.
     const [ aiAgents, setAiAgents ] = useState( false );
@@ -155,6 +159,7 @@ const [ variableAttributeRows, setVariableAttributeRows ] = useState( true );
     const [ drawer, setDrawer ] = useState( null );
 
     const styleOptions = [
+        DEFAULT_TABLE_STYLE,
         { value: 'striped-table', label: __( 'Striped Table', 'specifico' ) },
         { value: 'bordered-table', label: __( 'Bordered Table', 'specifico' ) },
         { value: 'hoverable-table', label: __( 'Hoverable Table', 'specifico' ) },
@@ -316,6 +321,7 @@ const [ variableAttributeRows, setVariableAttributeRows ] = useState( true );
             tab_title: tabTitle,
             wc_additional_info: wcAdditionalInfo,
             variable_attribute_rows: variableAttributeRows,
+            show_tab: showTab,
             ai_agents: aiAgents,
             enable_comparison: enableComparison,
             compare_on_single: compareOnSingle,
@@ -368,12 +374,15 @@ const [ variableAttributeRows, setVariableAttributeRows ] = useState( true );
             Api.get( '/specifico/v1/settings' ). then( ( res ) => {
                 setIsLoading( true );
 
-                setEnableSubHeading( res.data.enable_sub_heading )
-                setStyles( res.data.styles );
+                // The server fills in defaults; these fallbacks only cover an
+                // older server that returns nothing for an unsaved store.
+                setEnableSubHeading( res.data?.enable_sub_heading !== false );
+                setStyles( res.data?.styles?.value ? res.data.styles : DEFAULT_TABLE_STYLE );
                 setCustomStyles( res.data.custom_styles || {} );
                 setTabTitle( res.data.tab_title || '' );
                 setWcAdditionalInfo( res.data.wc_additional_info || 'keep' );
                 setVariableAttributeRows( res.data.variable_attribute_rows !== false );
+                setShowTab( res.data.show_tab !== false );
                 setAiAgents( res.data.ai_agents === true );
 
                 // Comparison: off unless a merchant has explicitly enabled it.
@@ -696,6 +705,9 @@ const [ variableAttributeRows, setVariableAttributeRows ] = useState( true );
                                 panelKey="specTable"
                                 isCustom={ styles?.value === 'custom' }
                             />
+                        </Row>
+                        <Row title={ __( 'Specifications tab', 'specifico' ) } desc={ __( 'Show the table in its own product tab. Turn this off if a Specification Table block in your product template shows it instead.', 'specifico' ) }>
+                            <Switch bare id="_specifico_settings[show_tab]" checked={ showTab } onChange={ () => setShowTab( ( prev ) => ! prev ) } />
                         </Row>
                         <Row title={ __( 'Specifications tab title', 'specifico' ) } desc={ __( 'Heading for the specifications product tab.', 'specifico' ) }>
                             <input id="_specifico_settings[tab_title]" type="text" value={tabTitle} onChange={ (e) => setTabTitle( e.target.value )} placeholder={ __( 'Specifications', 'specifico' ) } className={ FIELD } />
