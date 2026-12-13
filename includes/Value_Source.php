@@ -10,8 +10,9 @@
  *
  *   variation value  >  product value  >  source value  >  typed table value
  *
- * Sources apply only in inherit mode. A product with a custom table owns a
- * plain copy of its rows.
+ * A custom table copied from a table (1.0.13+) keeps each row's source and the
+ * typed value as `fallback`: a value typed on the product wins, an empty one
+ * reads the source, then the fallback. See apply_custom().
  *
  * @package specifico
  */
@@ -185,6 +186,72 @@ class Value_Source {
 				if ( '' !== $value ) {
 					$groups[ $gi ]['inputGroups'][ $ri ][1]['value']   = $value;
 					$groups[ $gi ]['inputGroups'][ $ri ][1]['sourced'] = true;
+				}
+			}
+		}
+
+		return $groups;
+	}
+
+	/**
+	 * Resolve sourced rows in a product's custom table.
+	 *
+	 * A custom table copied from a table keeps each row's source and the
+	 * table's typed value as `fallback`. A value typed on the product wins;
+	 * an empty one reads the source, then falls back.
+	 *
+	 * @since 1.0.13
+	 *
+	 * @param array $groups     The product's `_specifico_groups`.
+	 * @param int   $product_id Product ID.
+	 * @return array
+	 */
+	public static function apply_custom( array $groups, $product_id ) {
+		foreach ( $groups as $gi => $group ) {
+			if ( ! is_array( $group ) || empty( $group['inputGroups'] ) || ! is_array( $group['inputGroups'] ) ) {
+				continue;
+			}
+
+			foreach ( $group['inputGroups'] as $ri => $row ) {
+				$cell = $row[1] ?? null;
+
+				if ( ! is_array( $cell ) || empty( $cell['source'] ) || '' !== trim( (string) ( $cell['value'] ?? '' ) ) ) {
+					continue;
+				}
+
+				$value = self::resolve( $cell['source'], $product_id );
+
+				if ( '' !== $value ) {
+					$groups[ $gi ]['inputGroups'][ $ri ][1]['value']   = $value;
+					$groups[ $gi ]['inputGroups'][ $ri ][1]['sourced'] = true;
+				} else {
+					$groups[ $gi ]['inputGroups'][ $ri ][1]['value'] = (string) ( $cell['fallback'] ?? '' );
+				}
+			}
+		}
+
+		return $groups;
+	}
+
+	/**
+	 * Add each sourced row's current value for a product as `sourceValue`, for
+	 * the product editor's placeholders. Not stored.
+	 *
+	 * @since 1.0.13
+	 *
+	 * @param array $groups     Groups with `source` on value cells.
+	 * @param int   $product_id Product ID.
+	 * @return array
+	 */
+	public static function annotate( array $groups, $product_id ) {
+		foreach ( $groups as $gi => $group ) {
+			if ( ! is_array( $group ) || empty( $group['inputGroups'] ) || ! is_array( $group['inputGroups'] ) ) {
+				continue;
+			}
+
+			foreach ( $group['inputGroups'] as $ri => $row ) {
+				if ( ! empty( $row[1]['source'] ) ) {
+					$groups[ $gi ]['inputGroups'][ $ri ][1]['sourceValue'] = self::resolve( $row[1]['source'], $product_id );
 				}
 			}
 		}

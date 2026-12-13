@@ -150,8 +150,18 @@ const Options = () => {
         if (!option) return;
         setSeedTable(option);
         try {
-            const response = await Api.get(`/specifico/v1/attribute/${option.value}`);
-            setAccordions(ensureRowKeys(response.data));
+            const response = await Api.get(`/specifico/v1/attribute/${option.value}?product=${productId}`);
+            // A row that reads an ACF field starts empty, so it keeps reading
+            // the field; the table's typed value becomes its fallback.
+            const groups = (Array.isArray(response.data) ? response.data : []).map(group => ({
+                ...group,
+                inputGroups: (group.inputGroups || []).map(row => row.map((cell, ci) => (
+                    ci === 1 && cell?.source
+                        ? { ...cell, fallback: cell.value || '', value: '' }
+                        : cell
+                ))),
+            }));
+            setAccordions(ensureRowKeys(groups));
         } catch (e) {
             console.error('Error seeding from table:', e);
         }
@@ -492,15 +502,30 @@ const CustomEditor = ({
                         <div className="px-3.5 py-3 flex flex-col gap-[9px]">
                             {accordion.inputGroups.map((row, rowIndex) => (
                                 <div key={rowIndex} className="grid grid-cols-[1fr_1fr_32px] gap-[9px] items-center">
-                                    {row.map((input) => (
-                                        <input
-                                            key={input.id}
-                                            type="text"
-                                            value={input.value}
-                                            onChange={(e) => onValueChange(accordion.id, rowIndex, input.id, e.target.value)}
-                                            className="!h-9 !min-h-0 box-border !border !border-[#E7E7EF] !bg-white !rounded-lg !px-[11px] !py-0 !m-0 font-medium !text-[13px] !text-[#23232E] !shadow-none !outline-none focus:!border-[#6B66F7] focus:!shadow-[0_0_0_3px_rgba(107,102,247,0.16)] focus:!ring-0"
-                                        />
-                                    ))}
+                                    {row.map((input, ci) => {
+                                        const sourced = ci === 1 && !!input.source;
+                                        const field = (
+                                            <input
+                                                key={input.id}
+                                                type="text"
+                                                value={input.value}
+                                                placeholder={sourced ? (input.sourceValue || input.fallback || '') : undefined}
+                                                onChange={(e) => onValueChange(accordion.id, rowIndex, input.id, e.target.value)}
+                                                className={`w-full !h-9 !min-h-0 box-border !border !border-[#E7E7EF] !bg-white !rounded-lg !px-[11px] !py-0 !m-0 font-medium !text-[13px] !text-[#23232E] placeholder:!text-[#B4B4C2] !shadow-none !outline-none focus:!border-[#6B66F7] focus:!shadow-[0_0_0_3px_rgba(107,102,247,0.16)] focus:!ring-0${sourced ? ' !pr-12' : ''}`}
+                                            />
+                                        );
+                                        if (!sourced) {
+                                            return field;
+                                        }
+                                        return (
+                                            <div key={input.id} className="relative">
+                                                {field}
+                                                {(input.value || '') === '' && (
+                                                    <span className="absolute right-2 top-1/2 -translate-y-1/2 font-bold text-[10px] tracking-[0.06em] text-[#6B66F7] bg-[#EDEBFF] px-1.5 py-px rounded pointer-events-none" title={ __( "Left empty, this row shows the product's ACF field.", 'specifico' ) }>ACF</span>
+                                                )}
+                                            </div>
+                                        );
+                                    })}
                                     <button type="button" onClick={(e) => onRemoveRow(accordion.id, rowIndex, e)} aria-label={ __( 'Remove row', 'specifico' ) } className="inline-flex items-center justify-center w-8 h-8 bg-[#F5F5F9] rounded-lg hover:bg-[#EFE9E9] transition-colors">
                                         <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M3 3l6 6M9 3l-6 6" stroke="#B4B4C2" strokeWidth="1.6" strokeLinecap="round"/></svg>
                                     </button>
@@ -548,6 +573,20 @@ const HiddenGroupsPayload = ({ accordions }) => (
                             name={`_specifico_groups[${ai}][inputGroups][${ri}][${fi}][value]`}
                             value={field.value || ''}
                         />
+                        {fi === 1 && field.source && (
+                            <>
+                                <input
+                                    type="hidden"
+                                    name={`_specifico_groups[${ai}][inputGroups][${ri}][${fi}][source]`}
+                                    value={field.source}
+                                />
+                                <input
+                                    type="hidden"
+                                    name={`_specifico_groups[${ai}][inputGroups][${ri}][${fi}][fallback]`}
+                                    value={field.fallback || ''}
+                                />
+                            </>
+                        )}
                     </React.Fragment>
                 )))}
             </React.Fragment>

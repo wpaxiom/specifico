@@ -327,3 +327,56 @@ import( '../sass/specifico.css' );
 		setValues( this, null, null );
 	} );
 }() );
+
+/**
+ * Deep link to the specifications.
+ *
+ * A URL ending in #specifications (or WooCommerce's own #tab-specification)
+ * opens the Specifications tab and scrolls to it. WooCommerce's tab script only
+ * does this for Reviews and Additional information. Without a tab (the table is
+ * placed by the shortcode or a block), it scrolls to the first table.
+ */
+( function () {
+	'use strict';
+
+	var HASHES = [ '#specifications', '#tab-specification' ];
+
+	function open() {
+		var hash = ( window.location.hash || '' ).toLowerCase();
+
+		if ( -1 === HASHES.indexOf( hash ) ) {
+			return;
+		}
+
+		var link   = document.querySelector( '.wc-tabs li.specification_tab a, a[href="#tab-specification"]' );
+		var target = null;
+
+		if ( link ) {
+			link.click();
+			target = link.closest( '.woocommerce-tabs, .wc-tabs-wrapper' ) || link;
+		} else {
+			target = document.querySelector( 'table.specifico-table' );
+		}
+
+		if ( target && target.scrollIntoView ) {
+			target.scrollIntoView( { block: 'start' } );
+		}
+	}
+
+	function onReady() {
+		// After WooCommerce's own tab init, which opens the first tab on ready.
+		window.setTimeout( open, 0 );
+	}
+
+	// jQuery 3 runs ready callbacks asynchronously, all in one batch; a
+	// timeout from inside that batch runs after WooCommerce's.
+	if ( window.jQuery ) {
+		window.jQuery( onReady );
+	} else if ( 'loading' === document.readyState ) {
+		document.addEventListener( 'DOMContentLoaded', onReady );
+	} else {
+		onReady();
+	}
+
+	window.addEventListener( 'hashchange', open );
+}() );

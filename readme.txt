@@ -3,11 +3,11 @@ Contributors: wpaxiom
 Donate link: https://www.wpaxiom.com/donate
 Tags: product specifications, product specs, specifications table, product comparison, product attributes
 Requires at least: 5.8
-Tested up to: 7.1
+Tested up to: 7.2
 WC requires at least: 6.3
 WC tested up to: 11.3
 Requires PHP: 7.4
-Stable tag: 1.0.12
+Stable tag: 1.0.13
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -49,6 +49,7 @@ The [Specifico tutorials playlist](https://www.youtube.com/playlist?list=PLZjTQO
 * Developer hooks to filter the groups, labels, values, tab title, table classes, and to inject markup before/after the table.
 * Schema.org structured data - specifications are added to the product's `Product` JSON-LD as `additionalProperty` entries, helping search engines understand your product specs.
 * Advanced Custom Fields (ACF) support - a group row can read its value from an ACF field, so each product shows the data you already keep in ACF without typing it again. The typed value stays as the fallback.
+* Product feeds - every specification row is a source field in Product Feed PRO and CTX Feed, so a Google Shopping or other channel feed can take brand, model number, color or any other spec from your tables, with each variation's own values. The whole table can go to Google as product details too, one entry per row.
 * WPML and Polylang support - translate labels and default values while keeping product-specific specification values with each translated product.
 * AI agent tools over MCP - with the official MCP Adapter plugin, AI agents such as Claude Code can read and manage your groups, tables, mapping rules and product specifications. Off by default, and an agent can only do what its WordPress user is allowed to do. Needs WordPress 6.9 or later.
 * Built for WooCommerce and compatible with HPOS (High-Performance Order Storage).
@@ -103,6 +104,8 @@ Yes. Copy the bundled `templates/specification-table.php` into your theme at `yo
 = Are there developer hooks? =
 Yes. Specifico provides filters and actions to customize the table programmatically, including `specifico_table_groups`, `specifico_tab_title`, `specifico_show_table`, `specifico_table_classes`, `specifico_row_label`, `specifico_row_value`, and the `specifico_before_table` / `specifico_after_table` actions. The `specifico_ai_agents_enabled` filter forces the AI agents setting on or off. The `specifico_source_types` and `specifico_source_value` filters add value sources beyond ACF.
 
+To read a product's specifications in your own code, call `specifico_get_specs( $product_id )`. It returns the rows the product page shows (group, label, value and a field key), and accepts a variation ID for that variation's values. Pass `[ 'format' => 'map' ]` for a simple label => value array. The `specifico_specs` filter changes what it returns, and `specifico_feed_fields` changes the fields offered to product feed plugins.
+
 = Does Specifico add structured data for search engines? =
 Yes. When a product's Specifications are enabled, Specifico adds each specification to the product's existing `Product` structured data (JSON-LD) as `additionalProperty` entries. It enriches WooCommerce's structured data rather than emitting a separate block, so there is only one Product entity per page. Developers can adjust or disable it with the `specifico_structured_data` filter.
 
@@ -125,7 +128,18 @@ For example, a product's specifications are added to the `Product` JSON-LD like 
 You can verify the output with Google's Rich Results Test or the Schema Markup Validator.
 
 = Can Specifico read values from Advanced Custom Fields? =
-Yes. With ACF or ACF Pro active, open a group in *Specifico → Groups* and choose an ACF field under "Value from" on any row. Each product that inherits the table then shows its own value for that field. The value typed on the row is used when a product's field is empty, and a value entered on the product itself still wins. Text, text area, number, range, email, URL, select, radio, button group, checkbox and true/false fields are supported. Products set to "Customize for this product" keep their own values and do not read ACF.
+Yes. With ACF or ACF Pro active, open a group in *Specifico → Groups* and choose an ACF field under "Value from" on any row. Each product that inherits the table then shows its own value for that field. The value typed on the row is used when a product's field is empty, and a value entered on the product itself still wins. Text, text area, number, range, email, URL, select, radio, button group, checkbox and true/false fields are supported. When you copy a table into a product with "Customize for this product", rows linked to an ACF field keep reading it until you type a value on the product.
+
+= Can I send specifications to Google Shopping or other product feeds? =
+Yes, through Product Feed PRO (by AdTribes) or CTX Feed (by WebAppick), both free on WordPress.org. In either plugin's field mapping, open the source list and pick a row from the "Specifico" group, for example Brand for the brand attribute or Model Number for MPN. Each product gets the value its Specifications tab shows, and each variation gets its own. Products whose specifications are switched off get no value. CTX Feed needs version 8.0.27 or later.
+
+Fields are named after the row labels in *Specifico → Groups*, so rows with the same label in different groups share one field. If you rename a row, pick it again in the feed's field mapping.
+
+= Can the whole specification table go into a Google Shopping feed? =
+Yes. Google's Product detail attribute is made for spec tables. In Product Feed PRO, map Product detail to "All specifications (product detail)" from the Specifico group. In CTX Feed, add the Attribute Value (Product Detail) attribute and pick the same field. The feed then gets one product detail per row, with the group title as the section and the row label as the name, in XML and in CSV. Products without specifications get none. Google allows up to 1,000 product details per item, 140 characters for a section or name and 1,000 for a value; longer text is cut to fit. "All specifications (text)" is the same table as one line of text ("Brand: Aurora; Weight: 1.2 kg"), for a description or a custom field.
+
+= Can I link straight to the specifications? =
+Yes. Add `#specifications` to a product's URL, for example in a "See full specs" link in the short description. The page opens with the Specifications tab selected and scrolls to it. On a page where the table comes from the `[specifico]` shortcode or a block, the link scrolls to the first table.
 
 = Does Specifico work with WPML or Polylang? =
 Yes. Specification tables and attribute groups are shared across languages, and their labels and default values are translated as strings: open WPML String Translation or Polylang's Languages > Translations screen and filter by "Specifico". Per-product values are translated with the product itself, and translated products keep the table their mapping rule assigns.
@@ -164,6 +178,15 @@ To build the plugin from source:
 3. `npm run build` - compile `src/` and `assets/src/` into `build/` and `assets/dist/`.
 
 == Changelog ==
+
+= 1.0.13 =
+* New: Product feed support for Product Feed PRO and CTX Feed. Every specification row appears as a source field under a "Specifico" group in their field mapping, so you can send Brand, Model Number, Color or any other spec to Google Shopping and other channels. Each product and each variation gets the value its Specifications tab shows. CTX Feed needs version 8.0.27 or later.
+* New: The whole specification table as Google product details. Map "All specifications (product detail)" to Product detail and the feed gets one product detail per row (group title as section, row label as name), in XML and CSV. Product Feed PRO needs version 13.5.8 or later for this. "All specifications (text)" gives the table as one line of text.
+* New: `specifico_get_specs()` returns a product's specifications (or a variation's) as rows or as a label => value map, for themes and other plugins.
+* New: ACF values in custom tables. When you copy a table into a product with "Customize for this product", rows linked to an ACF field keep reading that field. A value typed on the product still wins, and the table's typed value is used when the field is empty. Custom tables saved before 1.0.13 are unchanged.
+* New: A link ending in `#specifications` (or WooCommerce's own `#tab-specification`) opens the Specifications tab and scrolls to it. Where the table comes from the shortcode or a block, it scrolls to the first table.
+* Dev: New `specifico_specs`, `specifico_feed_fields` and `specifico_feed_product_details` filters.
+* Tested with WordPress 7.2 and WooCommerce 11.3.
 
 = 1.0.12 =
 * New: Advanced Custom Fields (ACF) support. A group row can take its value from an ACF field: open the group in Specifico → Groups and pick the field under "Value from". Every product that inherits the table then shows its own value for that field, with nothing copied or typed twice.
@@ -270,6 +293,9 @@ To build the plugin from source:
 * Initial release.
 
 == Upgrade Notice ==
+
+= 1.0.13 =
+Adds Product Feed PRO and CTX Feed support: send any specification row, or the whole table as Google product details, to Google Shopping and other product feeds.
 
 = 1.0.12 =
 Adds Advanced Custom Fields support: specification rows can read their values from each product's ACF fields.

@@ -105,6 +105,10 @@ final class Specifico {
 		// WPML / Polylang string registration.
 		Multilingual::init();
 
+		// specifico_get_specs() cache, and the product feed plugin adapters.
+		Specs::init();
+		Integrations\Feeds::init();
+
 		// Gutenberg block (editor + frontend).
 		Block::init();
 

@@ -785,7 +785,8 @@ class Specifico_Rest_Route {
 			'id'             => $product_id,
 			'spec'           => 'yes' === get_post_meta( $product_id, '_specifico_spec', true ) ? 1 : 0,
 			'override'       => 'custom' === $override ? 'custom' : '',
-			'groups'         => $groups,
+			// Sourced rows carry the product's current ACF value for placeholders.
+			'groups'         => Value_Source::annotate( $groups, $product_id ),
 			'inherit_values' => is_array( $inherit_values ) ? $inherit_values : [],
 		];
 
@@ -976,6 +977,14 @@ class Specifico_Rest_Route {
 
 	public function get_product_attribute( $res ) {
 		$data = Mapping_Resolver::get_table_groups( (int) $res['id'] );
+
+		// Copying a table into a product's custom table: show that product's
+		// current source values (ACF) next to the copied rows.
+		$product_id = isset( $res['product'] ) ? absint( $res['product'] ) : 0;
+		if ( $product_id && current_user_can( 'edit_post', $product_id ) ) {
+			$data = Value_Source::annotate( $data, $product_id );
+		}
+
 		return rest_ensure_response( $data );
 	}
 

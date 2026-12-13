@@ -104,6 +104,9 @@ class Mapping_Resolver {
 		if ( 'custom' === $override ) {
 			$groups = get_post_meta( $product_id, '_specifico_groups', true );
 			$groups = is_array( $groups ) ? $groups : [];
+			// Rows copied from a table keep its source link; an empty value
+			// reads the source (ACF), then the table's typed value.
+			$groups = Value_Source::apply_custom( $groups, $product_id );
 		} else {
 			$groups         = self::resolve_groups( $product_id );
 			$groups         = is_array( $groups ) ? $groups : [];

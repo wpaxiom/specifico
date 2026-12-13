@@ -220,6 +220,15 @@ class Product_Data {
 								? sanitize_key( (string) $field['key'] )
 								: sanitize_key( 'row-' . wp_generate_uuid4() );
 						}
+						// A row copied from a table keeps its value source and
+						// the table's typed value as the fallback (1.0.13).
+						if ( 1 === (int) $field_index ) {
+							$source = \WpAxiom\Specifico\Value_Source::sanitize( $field['source'] ?? '' );
+							if ( '' !== $source ) {
+								$clean_field['source']   = $source;
+								$clean_field['fallback'] = isset( $field['fallback'] ) ? sanitize_text_field( (string) $field['fallback'] ) : '';
+							}
+						}
 						$clean_row[] = $clean_field;
 					}
 					if ( ! empty( $clean_row ) ) {
