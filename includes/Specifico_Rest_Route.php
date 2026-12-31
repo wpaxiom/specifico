@@ -892,9 +892,10 @@ class Specifico_Rest_Route {
 				'defaultValue'   => wp_kses_post( $attribute['defaultValue'] ?? '' ),
 			];
 
-			// Optional value source ("acf:field_abc123"). The typed value
-			// stays as the fallback for products where the source is empty.
-			$source = Value_Source::sanitize( $attribute['source'] ?? '' );
+			// Optional value source ("acf:field_abc123", "wc_attr:pa_color").
+			// The typed value stays as the fallback for products where the
+			// source is empty.
+			$source = Value_Source::sanitize_row( $attribute );
 			if ( '' !== $source ) {
 				$row['source'] = $source;
 			}
@@ -1000,7 +1001,7 @@ class Specifico_Rest_Route {
 			'id'             => $product_id,
 			'spec'           => 'yes' === get_post_meta( $product_id, '_specifico_spec', true ) ? 1 : 0,
 			'override'       => 'custom' === $override ? 'custom' : '',
-			// Sourced rows carry the product's current ACF value for placeholders.
+			// Sourced rows carry the product's current source value for placeholders.
 			'groups'         => Value_Source::annotate( $groups, $product_id ),
 			'inherit_values' => is_array( $inherit_values ) ? $inherit_values : [],
 		];
@@ -1024,8 +1025,9 @@ class Specifico_Rest_Route {
 				'match_type'  => $match['match_type'],
 				'match_value' => $match['match_value'],
 				// The baseline the metabox compares edits against, so it holds
-				// this product's ACF values where a row reads one.
-				'groups'      => Value_Source::apply( Mapping_Resolver::get_table_groups( $match['table_id'] ), $product_id ),
+				// this product's source values where a row reads one, as plain
+				// text because that is what the inputs hold.
+				'groups'      => Value_Source::plain_sourced( Value_Source::apply( Mapping_Resolver::get_table_groups( $match['table_id'] ), $product_id ) ),
 			]
 			: null;
 
@@ -1121,6 +1123,7 @@ class Specifico_Rest_Route {
 		}
 
 		$default_id = Mapping_Resolver::default_variation_id( $product_id );
+		$sources    = $this->product_wc_sources( $product_id );
 
 		foreach ( $product->get_children() as $variation_id ) {
 			$variation = wc_get_product( $variation_id );
@@ -1138,6 +1141,16 @@ class Specifico_Rest_Route {
 				'label'      => '' !== $label ? $label : $variation->get_name(),
 				'attributes' => $variation->get_attributes(),
 				'default'    => (int) $variation_id === (int) $default_id,
+				// What linked rows show for this variation: [ source => text ].
+				'sourced'    => (object) array_filter(
+					array_map(
+						static function ( $source ) use ( $variation ) {
+							return Value_Source::plain( Value_Source::variation_value( $source, $variation ) );
+						},
+						array_combine( $sources, $sources )
+					),
+					'strlen'
+				),
 			];
 		}
 
@@ -1190,11 +1203,35 @@ class Specifico_Rest_Route {
 		return rest_ensure_response( $payload );
 	}
 
+	/**
+	 * WooCommerce sources used by the tables a product can show: its mapped
+	 * table and its own custom table.
+	 *
+	 * @param int $product_id Product ID.
+	 * @return string[]
+	 */
+	private function product_wc_sources( $product_id ) {
+		$custom  = get_post_meta( $product_id, '_specifico_groups', true );
+		$groups  = array_merge( Mapping_Resolver::resolve_groups( $product_id ), is_array( $custom ) ? array_values( $custom ) : [] );
+		$sources = [];
+
+		foreach ( $groups as $group ) {
+			foreach ( is_array( $group ) ? (array) ( $group['inputGroups'] ?? [] ) : [] as $row ) {
+				$source = Value_Source::sanitize( $row[1]['source'] ?? '' );
+				if ( Value_Source::is_wc( $source ) ) {
+					$sources[ $source ] = $source;
+				}
+			}
+		}
+
+		return array_values( $sources );
+	}
+
 	public function get_product_attribute( $res ) {
 		$data = Mapping_Resolver::get_table_groups( (int) $res['id'] );
 
 		// Copying a table into a product's custom table: show that product's
-		// current source values (ACF) next to the copied rows.
+		// current source values next to the copied rows.
 		$product_id = isset( $res['product'] ) ? absint( $res['product'] ) : 0;
 		if ( $product_id && current_user_can( 'edit_post', $product_id ) ) {
 			$data = Value_Source::annotate( $data, $product_id );

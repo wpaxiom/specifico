@@ -105,7 +105,7 @@ class Mapping_Resolver {
 			$groups = get_post_meta( $product_id, '_specifico_groups', true );
 			$groups = is_array( $groups ) ? $groups : [];
 			// Rows copied from a table keep its source link; an empty value
-			// reads the source (ACF), then the table's typed value.
+			// reads the source, then the table's typed value.
 			$groups = Value_Source::apply_custom( $groups, $product_id );
 		} else {
 			$groups         = self::resolve_groups( $product_id );
@@ -117,8 +117,8 @@ class Mapping_Resolver {
 			if ( is_array( $inherit_values ) ) {
 				$inherit_values = Value_Source::drop_stale_overrides( $groups, $inherit_values );
 			}
-			// Rows linked to a value source (an ACF field) read it here, so a
-			// product value typed in the metabox still wins below.
+			// Rows linked to a value source read it here, so a product value
+			// typed in the metabox still wins below.
 			$groups = Value_Source::apply( $groups, $product_id );
 
 			if ( is_array( $inherit_values ) && ! empty( $groups ) ) {
@@ -129,13 +129,15 @@ class Mapping_Resolver {
 					foreach ( $rows as $ri => $value ) {
 						if ( isset( $groups[ $gi ]['inputGroups'][ $ri ][1] ) ) {
 							$groups[ $gi ]['inputGroups'][ $ri ][1]['value'] = $value;
+							// Beats a variation's own WooCommerce value.
+							$groups[ $gi ]['inputGroups'][ $ri ][1]['overridden'] = true;
 						}
 					}
 				}
 			}
 		}
 
-		return self::append_variation_attribute_group( $groups, $product_id );
+		return self::add_variation_attributes( $groups, $product_id );
 	}
 
 	/**
@@ -181,8 +183,9 @@ class Mapping_Resolver {
 	}
 
 	/**
-	 * Append one group listing every variation attribute of a variable product,
-	 * so shoppers can compare option values without leaving the spec table.
+	 * Mark the rows linked to an attribute the shopper chooses, and append one
+	 * group listing the variation attributes no row is linked to, so shoppers
+	 * can compare option values without leaving the spec table.
 	 *
 	 * The group is appended last, after the positional `_specifico_inherit_values`
 	 * merge, so stored per-product overrides keep their row indexes. It is
@@ -192,8 +195,8 @@ class Mapping_Resolver {
 	 * @param int      $product_id Product ID.
 	 * @return array
 	 */
-	private static function append_variation_attribute_group( array $groups, $product_id ) {
-		if ( ! self::variation_attribute_rows_enabled() || ! function_exists( 'wc_get_product' ) ) {
+	private static function add_variation_attributes( array $groups, $product_id ) {
+		if ( ! function_exists( 'wc_get_product' ) ) {
 			return $groups;
 		}
 
@@ -203,7 +206,31 @@ class Mapping_Resolver {
 			return $groups;
 		}
 
-		$rows = self::variation_attribute_rows( $product );
+		$linked = self::linked_attribute_rows( $groups );
+
+		if ( $linked ) {
+			foreach ( array_keys( $product->get_variation_attributes() ) as $name ) {
+				foreach ( $linked[ sanitize_title( $name ) ] ?? [] as list( $gi, $ri ) ) {
+					// A value typed on the product stays put whatever is chosen.
+					if ( empty( $groups[ $gi ]['inputGroups'][ $ri ][1]['overridden'] ) ) {
+						$groups[ $gi ]['inputGroups'][ $ri ]['attribute'] = $name;
+					}
+				}
+			}
+		}
+
+		if ( ! self::variation_attribute_rows_enabled() ) {
+			return $groups;
+		}
+
+		$rows = array_values(
+			array_filter(
+				self::variation_attribute_rows( $product ),
+				static function ( $row ) use ( $linked ) {
+					return ! isset( $linked[ sanitize_title( $row['attribute'] ) ] );
+				}
+			)
+		);
 
 		if ( empty( $rows ) ) {
 			return $groups;
@@ -217,6 +244,28 @@ class Mapping_Resolver {
 		];
 
 		return $groups;
+	}
+
+	/**
+	 * Positions of the rows that read a WooCommerce attribute.
+	 *
+	 * @param array $groups Render-ready groups.
+	 * @return array [ attribute key => [ [ group index, row index ], ... ] ]
+	 */
+	private static function linked_attribute_rows( array $groups ) {
+		$linked = [];
+
+		foreach ( $groups as $gi => $group ) {
+			foreach ( is_array( $group ) ? (array) ( $group['inputGroups'] ?? [] ) : [] as $ri => $row ) {
+				$source = $row[1]['source'] ?? '';
+
+				if ( is_string( $source ) && 0 === strpos( $source, 'wc_attr:' ) ) {
+					$linked[ substr( $source, 8 ) ][] = [ $gi, $ri ];
+				}
+			}
+		}
+
+		return $linked;
 	}
 
 	/**
@@ -295,16 +344,19 @@ class Mapping_Resolver {
 	/**
 	 * Swap a rendered group array over to one variation's values.
 	 *
-	 * Two sources feed the swap: stored per-variation deltas
-	 * (`_specifico_var_values[variation][row_key]` on the parent), and the
-	 * automatic attribute rows, whose parent value is the joined option list
-	 * and whose variation value is the single option selected.
+	 * Three sources feed the swap: stored per-variation deltas
+	 * (`_specifico_var_values[variation][row_key]` on the parent), the
+	 * variation's own WooCommerce data on rows linked to it, and the automatic
+	 * attribute rows, whose parent value is the joined option list and whose
+	 * variation value is the single option selected.
 	 *
 	 * @param array $groups       Render-ready groups (parent level).
 	 * @param int   $variation_id Variation post ID.
+	 * @param array $selected     Chosen options, [ attribute key => slug or value ],
+	 *                            for attributes the variation leaves as "Any".
 	 * @return array
 	 */
-	public static function apply_variation_values( array $groups, $variation_id ) {
+	public static function apply_variation_values( array $groups, $variation_id, array $selected = [] ) {
 		$variation_id = (int) $variation_id;
 
 		if ( ! function_exists( 'wc_get_product' ) ) {
@@ -345,6 +397,9 @@ class Mapping_Resolver {
 				} elseif ( isset( $stored[ $gi ] ) && is_array( $stored[ $gi ] ) && array_key_exists( $ri, $stored[ $gi ] ) ) {
 					// Backward compatibility with the unfinished positional 1.0.8 draft.
 					$value = $stored[ $gi ][ $ri ];
+				} elseif ( ! empty( $row[1]['source'] ) && empty( $row[1]['overridden'] ) ) {
+					$own   = Value_Source::variation_value( $row[1]['source'], $variation, $selected );
+					$value = '' !== $own ? $own : null;
 				}
 
 				if ( null !== $value && isset( $groups[ $gi ]['inputGroups'][ $ri ][1] ) ) {
@@ -362,7 +417,7 @@ class Mapping_Resolver {
 				if ( '' === $name ) {
 					continue;
 				}
-				$value = self::variation_attribute_value( $variation, $name );
+				$value = Value_Source::variation_attribute( sanitize_title( $name ), $variation, $selected );
 				if ( '' !== $value && isset( $groups[ $gi ]['inputGroups'][ $ri ][1] ) ) {
 					$groups[ $gi ]['inputGroups'][ $ri ][1]['value'] = $value;
 				}
@@ -370,29 +425,6 @@ class Mapping_Resolver {
 		}
 
 		return $groups;
-	}
-
-	/**
-	 * Display value of one attribute for one variation.
-	 *
-	 * @param \WC_Product_Variation $variation      Variation.
-	 * @param string                $attribute_name Taxonomy or custom attribute name.
-	 * @return string Empty string when the variation leaves the attribute open.
-	 */
-	private static function variation_attribute_value( \WC_Product_Variation $variation, $attribute_name ) {
-		$raw = (string) $variation->get_attribute( $attribute_name );
-
-		if ( '' === $raw ) {
-			return '';
-		}
-
-		if ( ! taxonomy_exists( $attribute_name ) ) {
-			return $raw;
-		}
-
-		$term = get_term_by( 'slug', $raw, $attribute_name );
-
-		return ( $term && ! is_wp_error( $term ) ) ? $term->name : $raw;
 	}
 
 	/**
@@ -422,32 +454,22 @@ class Mapping_Resolver {
 		// name ("Capacity") while WooCommerce saves defaults under the
 		// sanitized key ("capacity"), so compare sanitized keys.
 		$variation_attributes = array_map( 'sanitize_title', array_keys( $product->get_variation_attributes() ) );
-		if ( empty( $defaults ) || array_diff( $variation_attributes, array_keys( $defaults ) ) ) {
+		if ( empty( $defaults ) || empty( $variation_attributes ) || array_diff( $variation_attributes, array_keys( $defaults ) ) ) {
 			return 0;
 		}
 
-		foreach ( $product->get_children() as $child_id ) {
-				$variation = wc_get_product( $child_id );
+		$selection = [];
 
-				if ( ! $variation instanceof \WC_Product_Variation ) {
-					continue;
-				}
-
-				$matches = true;
-
-				foreach ( $defaults as $attribute => $slug ) {
-					if ( $variation->get_attribute( $attribute ) !== $slug ) {
-						$matches = false;
-						break;
-					}
-				}
-
-				if ( $matches && $variation->variation_is_active() ) {
-					return (int) $child_id;
-				}
+		foreach ( $defaults as $attribute => $option ) {
+			$selection[ 'attribute_' . $attribute ] = $option;
 		}
 
-		return 0;
+		// WooCommerce's own lookup: compares slugs, and lets a variation's
+		// "Any" option match.
+		$variation_id = (int) \WC_Data_Store::load( 'product' )->find_matching_product_variation( $product, $selection );
+		$variation    = $variation_id ? wc_get_product( $variation_id ) : null;
+
+		return $variation instanceof \WC_Product_Variation && $variation->variation_is_active() ? $variation_id : 0;
 	}
 
 	/**

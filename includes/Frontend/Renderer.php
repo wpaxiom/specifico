@@ -64,6 +64,17 @@ class Renderer {
 			return;
 		}
 
+		$product = $product_id && function_exists( 'wc_get_product' ) ? wc_get_product( $product_id ) : null;
+
+		// A variation can still fill an empty row, so variable products keep it.
+		if ( $product instanceof \WC_Product && ! $product->is_type( 'variable' ) ) {
+			$groups = self::drop_empty_linked_rows( $groups );
+
+			if ( empty( $groups ) ) {
+				return;
+			}
+		}
+
 		// Product-level values per stable row key: what each cell falls back to
 		// while no variation is chosen.
 		$base_values = [];
@@ -83,7 +94,7 @@ class Renderer {
 		$variation_id = $product_id ? Mapping_Resolver::default_variation_id( $product_id ) : 0;
 
 		if ( $variation_id ) {
-			$groups = Mapping_Resolver::apply_variation_values( $groups, $variation_id );
+			$groups = Mapping_Resolver::apply_variation_values( $groups, $variation_id, $product->get_default_attributes() );
 		}
 
 		$style    = Settings::table_style();
@@ -102,5 +113,37 @@ class Renderer {
 			'specifico/',
 			SPECIFICO_PATH . 'templates/'
 		);
+	}
+
+	/**
+	 * Leave out rows that read a source and have no value for this product, and
+	 * groups with nothing left. One linked table covers many products, and each
+	 * fills in different fields.
+	 *
+	 * Only for output: the product save handler uses the resolved rows to decide
+	 * which stored values to keep, so the resolver returns them all. Row indexes
+	 * are kept because positional row keys depend on them.
+	 *
+	 * @param array $groups Render-ready groups.
+	 * @return array
+	 */
+	private static function drop_empty_linked_rows( array $groups ) {
+		foreach ( $groups as $gi => $group ) {
+			if ( ! is_array( $group ) || empty( $group['inputGroups'] ) || ! is_array( $group['inputGroups'] ) ) {
+				continue;
+			}
+
+			foreach ( $group['inputGroups'] as $ri => $row ) {
+				if ( ! empty( $row[1]['source'] ) && '' === trim( (string) ( $row[1]['value'] ?? '' ) ) ) {
+					unset( $groups[ $gi ]['inputGroups'][ $ri ] );
+				}
+			}
+
+			if ( empty( $groups[ $gi ]['inputGroups'] ) ) {
+				unset( $groups[ $gi ] );
+			}
+		}
+
+		return $groups;
 	}
 }

@@ -2001,7 +2001,7 @@ class Abilities {
 				$attr['attributeType'] ?? 'text',
 				$attr['defaultValue'] ?? ''
 			);
-			// Keep the row's value source (an ACF field) through agent edits.
+			// Keep the row's value source through agent edits.
 			$source = Value_Source::sanitize( $attr['source'] ?? '' );
 			if ( '' !== $source ) {
 				$row['source'] = $source;

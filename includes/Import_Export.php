@@ -1435,8 +1435,9 @@ class Import_Export {
 				'defaultValue'   => wp_kses_post( $row['defaultValue'] ?? '' ),
 			];
 			// ACF field keys carry over between sites that share the field
-			// group (ACF JSON or its own export). Elsewhere the row falls back
-			// to its typed value.
+			// group (ACF JSON or its own export), attribute references between
+			// sites that use the same slugs. Elsewhere the row falls back to
+			// its typed value.
 			$source = Value_Source::sanitize( $row['source'] ?? '' );
 			if ( '' !== $source ) {
 				$clean['source'] = $source;
@@ -1468,6 +1469,14 @@ class Import_Export {
 						$clean_cell['key'] = ! empty( $cell['key'] )
 							? sanitize_key( (string) $cell['key'] )
 							: sanitize_key( 'row-' . wp_generate_uuid4() );
+					}
+					// A row copied from a linked table keeps its source and fallback.
+					if ( 1 === (int) $cell_index ) {
+						$source = Value_Source::sanitize( $cell['source'] ?? '' );
+						if ( '' !== $source ) {
+							$clean_cell['source']   = $source;
+							$clean_cell['fallback'] = wp_kses_post( is_scalar( $cell['fallback'] ?? '' ) ? (string) ( $cell['fallback'] ?? '' ) : '' );
+						}
 					}
 					$cells[] = $clean_cell;
 				}

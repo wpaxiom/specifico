@@ -7,7 +7,7 @@ Tested up to: 7.2
 WC requires at least: 6.3
 WC tested up to: 11.3
 Requires PHP: 7.4
-Stable tag: 1.0.14
+Stable tag: 1.0.15
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -50,6 +50,7 @@ The [Specifico tutorials playlist](https://www.youtube.com/playlist?list=PLZjTQO
 * Theme template override - copy the bundled table template into your theme to fully control the markup.
 * Developer hooks to filter the groups, labels, values, tab title, table classes, and to inject markup before/after the table.
 * Schema.org structured data - specifications are added to the product's `Product` JSON-LD as `additionalProperty` entries, helping search engines understand your product specs.
+* WooCommerce attributes and product data - a group row can read its value from a product attribute, the weight, dimensions, SKU or GTIN, so each product and each variation shows what you already entered in WooCommerce. "Add from WooCommerce attributes" creates the rows for you.
 * Advanced Custom Fields (ACF) support - a group row can read its value from an ACF field, so each product shows the data you already keep in ACF without typing it again. The typed value stays as the fallback.
 * Product feeds - every specification row is a source field in Product Feed PRO and CTX Feed, so a Google Shopping or other channel feed can take brand, model number, color or any other spec from your tables, with each variation's own values. The whole table can go to Google as product details too, one entry per row.
 * WPML and Polylang support - translate labels and default values while keeping product-specific specification values with each translated product.
@@ -59,7 +60,7 @@ The [Specifico tutorials playlist](https://www.youtube.com/playlist?list=PLZjTQO
 = How to Use =
 After activating the plugin (WooCommerce must be active), you'll find Specifico under its own admin menu. The typical workflow:
 
-1. **Create attribute groups** - Go to *Specifico → Groups* and add a group (for example, "Dimensions"). Add the attributes that belong to it, such as Height, Width, and Weight, and drag the handle beside a row to change its place. If Advanced Custom Fields is active, each attribute can read its value from an ACF field under "Value from".
+1. **Create attribute groups** - Go to *Specifico → Groups* and add a group (for example, "Dimensions"). Add the attributes that belong to it, such as Height, Width, and Weight, and drag the handle beside a row to change its place. Under "Value from", an attribute can read a WooCommerce attribute, product data such as weight or SKU, or an ACF field when Advanced Custom Fields is active. "Add from WooCommerce attributes" adds a linked row for each attribute you pick.
 2. **Build a specification table** - Go to *Specifico → Specifications* and create a table. Add one or more groups to it to assemble the full set of specs for a type of product, and drag them into the order the table should show.
 3. **Map tables to products** - Go to *Specifico → Mapping* and create rules that assign a specification table to products by category, tag, or specific product ID. Products matching a rule automatically use that table. Rules are checked from the top, so drag the most specific rule up.
 4. **Adjust a single product (optional)** - On the WooCommerce product edit screen, open the *Specification Settings* panel. Enable the Specifications tab, then either inherit the mapped values or switch to "Customize" to set per-product values. For a variable product, choose each variation in the per-variation section and enter only the values that differ; empty fields continue to inherit the product value.
@@ -104,7 +105,7 @@ Yes. Use the `[specifico]` shortcode to render the current product's table anywh
 Yes. Copy the bundled `templates/specification-table.php` into your theme at `yourtheme/specifico/specification-table.php` and edit it there. Your override is used automatically and survives plugin updates. It works with both classic and block themes.
 
 = Are there developer hooks? =
-Yes. Specifico provides filters and actions to customize the table programmatically, including `specifico_table_groups`, `specifico_tab_title`, `specifico_show_table`, `specifico_table_classes`, `specifico_row_label`, `specifico_row_value`, and the `specifico_before_table` / `specifico_after_table` actions. The `specifico_ai_agents_enabled` filter forces the AI agents setting on or off. The `specifico_source_types` and `specifico_source_value` filters add value sources beyond ACF.
+Yes. Specifico provides filters and actions to customize the table programmatically, including `specifico_table_groups`, `specifico_tab_title`, `specifico_show_table`, `specifico_table_classes`, `specifico_row_label`, `specifico_row_value`, and the `specifico_before_table` / `specifico_after_table` actions. The `specifico_ai_agents_enabled` filter forces the AI agents setting on or off. The `specifico_source_types` and `specifico_source_value` filters add value sources beyond WooCommerce and ACF.
 
 To read a product's specifications in your own code, call `specifico_get_specs( $product_id )`. It returns the rows the product page shows (group, label, value and a field key), and accepts a variation ID for that variation's values. Pass `[ 'format' => 'map' ]` for a simple label => value array. The `specifico_specs` filter changes what it returns, and `specifico_feed_fields` changes the fields offered to product feed plugins.
 
@@ -128,6 +129,11 @@ For example, a product's specifications are added to the `Product` JSON-LD like 
     </script>
 
 You can verify the output with Google's Rich Results Test or the Schema Markup Validator.
+
+= Can Specifico read WooCommerce product attributes? =
+Yes. Open a group in *Specifico → Groups* and click "Add from WooCommerce attributes" to add a row for each global attribute you pick, or choose one under "Value from" on an existing row. The same menu has weight, dimensions, length, width, height, SKU and GTIN (WooCommerce 9.1 or later). For an attribute you typed on the product itself, choose "Custom attribute" and enter its name.
+
+Each product shows its own values, and on a variable product each variation shows its own color, weight or SKU without typing. A value entered in Specifico, on the product or on the variation, still wins. The value typed on the row is used when a product has none. On a simple product, a linked row with no value at all is left out of the table.
 
 = Can Specifico read values from Advanced Custom Fields? =
 Yes. With ACF or ACF Pro active, open a group in *Specifico → Groups* and choose an ACF field under "Value from" on any row. Each product that inherits the table then shows its own value for that field. The value typed on the row is used when a product's field is empty, and a value entered on the product itself still wins. Text, text area, number, range, email, URL, select, radio, button group, checkbox and true/false fields are supported. When you copy a table into a product with "Customize for this product", rows linked to an ACF field keep reading it until you type a value on the product.
@@ -183,6 +189,20 @@ To build the plugin from source:
 3. `npm run build` - compile `src/` and `assets/src/` into `build/` and `assets/dist/`.
 
 == Changelog ==
+
+= 1.0.15 =
+* New: Rows can read WooCommerce data. Under "Value from" in Specifico → Groups, pick a global attribute, weight, dimensions, length, width, height, SKU or GTIN, and every product shows its own value. GTIN needs WooCommerce 9.1 or later.
+* New: "Add from WooCommerce attributes" in the group editor adds a linked row for every attribute you tick.
+* New: Custom attributes, the ones typed on a single product, can be linked by name.
+* New: On variable products, a linked row follows the selected variation: its own color, weight, dimensions or SKU, with nothing to type. A value typed in Specifico for the product or the variation still wins.
+* Change: A linked row with no value and no fallback is left out of the table on simple products, instead of showing an empty cell. This also applies to rows linked to ACF fields.
+* Change: A variation attribute that has its own linked row is no longer repeated in the automatic "Variation attributes" group.
+* Fix: On variable products with a default selection, the table now starts on that variation when the product uses global attributes. Before, it showed the product's values until the page script ran.
+* Fix: Clearing a linked row in the product editor makes it follow its ACF field again, instead of showing an empty value.
+* Fix: JSON import keeps the ACF links in a product's custom table.
+* Fix: Structured data shows characters such as "&" and "×" as text instead of HTML codes.
+* Improve: When you change a global attribute's slug, rows linked to it follow.
+* Dev: New `wc_attr` and `wc_field` types for the `specifico_source_types` and `specifico_source_value` filters.
 
 = 1.0.14 =
 * New: Drag to reorder. The attributes in a group, the groups in a table, the mapping rules, and the groups and rows of a product's own table each have a handle: drag it, or focus it and press the up or down arrow key.
@@ -309,6 +329,9 @@ To build the plugin from source:
 * Initial release.
 
 == Upgrade Notice ==
+
+= 1.0.15 =
+Specification rows can read WooCommerce attributes, weight, dimensions, SKU and GTIN, with each variation's own values. Linked rows with no value are now hidden on simple products.
 
 = 1.0.14 =
 Drag to reorder attributes, groups and mapping rules, with product values kept on their rows, plus safer saving and deleting in the admin. Recommended for all users.

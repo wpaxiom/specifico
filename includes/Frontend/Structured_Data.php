@@ -13,6 +13,7 @@
 namespace WpAxiom\Specifico\Frontend;
 
 use WpAxiom\Specifico\Mapping_Resolver;
+use WpAxiom\Specifico\Value_Source;
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
@@ -73,14 +74,15 @@ class Structured_Data {
 			$auto = ! empty( $group['auto'] );
 
 			foreach ( $group['inputGroups'] as $ri => $row ) {
-				$name  = isset( $row[0]['value'] ) ? trim( wp_strip_all_tags( $row[0]['value'] ) ) : '';
-				$value = isset( $row[1]['value'] ) ? trim( wp_strip_all_tags( $row[1]['value'] ) ) : '';
+				// JSON holds plain text: "10 × 5 cm", not "10 &times; 5 cm".
+				$name  = isset( $row[0]['value'] ) ? trim( Value_Source::plain( wp_strip_all_tags( $row[0]['value'] ) ) ) : '';
+				$value = isset( $row[1]['value'] ) ? trim( Value_Source::plain( wp_strip_all_tags( $row[1]['value'] ) ) ) : '';
 
 				if ( '' === $name || '' === $value ) {
 					continue;
 				}
 
-				if ( $auto || isset( $varying[ Mapping_Resolver::row_key( $row, $gi, $ri ) ] ) ) {
+				if ( $auto || ! empty( $row['attribute'] ) || isset( $varying[ Mapping_Resolver::row_key( $row, $gi, $ri ) ] ) ) {
 					continue;
 				}
 

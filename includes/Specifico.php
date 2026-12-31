@@ -109,6 +109,9 @@ final class Specifico {
 		Specs::init();
 		Integrations\Feeds::init();
 
+		// Rows linked to a WooCommerce attribute follow a changed slug.
+		add_action( 'woocommerce_attribute_updated', [ Value_Source::class, 'attribute_renamed' ], 10, 3 );
+
 		// Gutenberg block (editor + frontend).
 		Block::init();
 

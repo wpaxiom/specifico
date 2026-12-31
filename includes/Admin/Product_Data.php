@@ -60,7 +60,9 @@ class Product_Data {
 		update_post_meta( $product_id, '_specifico_override', $override );
 
 		if ( 'custom' === $override && isset( $_POST['_specifico_groups'] ) && is_array( $_POST['_specifico_groups'] ) ) {
-			$groups = self::sanitize_groups( map_deep( wp_unslash( $_POST['_specifico_groups'] ), 'sanitize_text_field' ) );
+			// Not sanitize_text_field() on the whole payload: it strips the "%d1"
+			// octets of a non-Latin attribute reference.
+			$groups = self::sanitize_groups( wp_unslash( $_POST['_specifico_groups'] ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- sanitize_groups() cleans every field by type.
 			update_post_meta( $product_id, '_specifico_groups', $groups );
 			delete_post_meta( $product_id, '_specifico_inherit_values' );
 		} else {

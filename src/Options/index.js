@@ -34,6 +34,16 @@ const ensureRowKeys = (groups) => (Array.isArray(groups) ? groups : []).map(grou
     }),
 }));
 
+// Where a linked row reads its value, as the chip next to it says.
+const sourceKind = (source) => (/^wc_(attr|field):/.test(source || '') ? 'woo' : 'acf');
+
+const SourceChip = ({ source, acfTitle, wooTitle, className = '' }) => {
+    const isWoo = sourceKind(source) === 'woo';
+    return (
+        <span className={`flex-none font-bold text-[10px] tracking-[0.06em] text-[#6B66F7] bg-[#EDEBFF] px-1.5 py-px rounded ${className}`} title={isWoo ? wooTitle : acfTitle}>{isWoo ? 'Woo' : 'ACF'}</span>
+    );
+};
+
 const TrashBtn = ( { onClick, label, size = 38 } ) => (
     <button type="button" onClick={onClick} aria-label={label} className="inline-flex items-center justify-center border border-[#F4DADA] bg-[#FEF6F6] rounded-[8px] hover:bg-[#FCEAEA] transition-colors" style={{ width: size, height: size }}>
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#dc2626" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M10 11v6"/><path d="M14 11v6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
@@ -165,8 +175,8 @@ const Options = () => {
         setSeedTable(option);
         try {
             const response = await Api.get(`/specifico/v1/attribute/${option.value}?product=${productId}`);
-            // A row that reads an ACF field starts empty, so it keeps reading
-            // the field; the table's typed value becomes its fallback.
+            // A linked row starts empty, so it keeps reading its source; the
+            // table's typed value becomes its fallback.
             const groups = (Array.isArray(response.data) ? response.data : []).map(group => ({
                 ...group,
                 inputGroups: (group.inputGroups || []).map(row => row.map((cell, ci) => (
@@ -295,8 +305,15 @@ const Options = () => {
     // come from whichever table this product renders. In Inherit mode the
     // product value is the inherit value, not the shared table default, so
     // the placeholders show what an empty variation field falls back to.
+    // `typed` marks a value entered on this product, which a variation's own
+    // WooCommerce value does not replace.
     const effectiveGroups = overrideMode === 'custom'
-        ? accordions
+        ? accordions.map((g) => ({
+            ...g,
+            inputGroups: (g.inputGroups || []).map((row) => (row[1]
+                ? [row[0], { ...row[1], typed: (row[1].value || '') !== '' }, ...row.slice(2)]
+                : row)),
+        }))
         : (Array.isArray(inherited?.groups) ? inherited.groups.map((g, gi) => ({
             ...g,
             inputGroups: (g.inputGroups || []).map((row, ri) => {
@@ -304,7 +321,11 @@ const Options = () => {
                 if (value === undefined || !row[1]) {
                     return row;
                 }
-                return [row[0], { ...row[1], value }, ...row.slice(2)];
+                // A cleared linked row follows its source again.
+                if (row[1].source && value === '') {
+                    return row;
+                }
+                return [row[0], { ...row[1], value, typed: value !== (row[1].value || '') }, ...row.slice(2)];
             }),
         })) : []);
 
@@ -471,21 +492,26 @@ const InheritPreview = ({ inherited, inheritValues, onInheritValueChange }) => {
                                         <span className="flex items-center gap-1.5 min-w-0 font-semibold text-[13px] text-[#A2A2B4] bg-[#F5F5F9] px-[11px] py-2 rounded-lg" title={row[0]?.value}>
                                             <span className="truncate">{row[0]?.value}</span>
                                             {row[1]?.sourced && (inheritValues[gi]?.[ri] ?? row[1].value) === row[1].value && (
-                                                <span className="flex-none font-bold text-[10px] tracking-[0.06em] text-[#6B66F7] bg-[#EDEBFF] px-1.5 py-px rounded" title={ __( "This value comes from the product's ACF field.", 'specifico' ) }>ACF</span>
+                                                <SourceChip
+                                                    source={row[1].source}
+                                                    acfTitle={ __( "This value comes from the product's ACF field.", 'specifico' ) }
+                                                    wooTitle={ __( "This value comes from the product's WooCommerce data, as last saved. Update the product to see changes.", 'specifico' ) }
+                                                />
                                             )}
                                         </span>
                                         <input
                                             type="text"
                                             value={inheritValues[gi]?.[ri] ?? (row[1]?.value || '')}
+                                            placeholder={row[1]?.source ? row[1].value : undefined}
                                             onChange={(e) => onInheritValueChange(gi, ri, e.target.value)}
-                                            className={META_FIELD}
+                                            className={META_FIELD + ' placeholder:!text-[#A2A2B4]'}
                                         />
                                     </div>
                                 ))}
                             </div>
                         </div>
                     ))}
-                    <div className="mt-3 font-medium text-[11.5px] text-[#9A9AAE]">{ __( 'Labels are locked to the mapped table. Edit values here to override them for this product only.', 'specifico' ) }{ previewGroups.some( ( g ) => ( g.inputGroups || [] ).some( ( r ) => r[1]?.sourced ) ) ? ' ' + __( "Rows marked ACF show the product's ACF field. Leave them unchanged to keep following the field.", 'specifico' ) : '' }</div>
+                    <div className="mt-3 font-medium text-[11.5px] text-[#9A9AAE]">{ __( 'Labels are locked to the mapped table. Edit values here to override them for this product only.', 'specifico' ) }{ previewGroups.some( ( g ) => ( g.inputGroups || [] ).some( ( r ) => r[1]?.sourced ) ) ? ' ' + __( "Rows marked Woo or ACF read the product's WooCommerce data or ACF field. Leave them unchanged to keep following it, or clear a row to go back to it.", 'specifico' ) : '' }</div>
                 </div>
             )}
         </div>
@@ -580,7 +606,12 @@ const CustomEditor = ({
                                             <div key={input.id} className="relative">
                                                 {field}
                                                 {(input.value || '') === '' && (
-                                                    <span className="absolute right-2 top-1/2 -translate-y-1/2 font-bold text-[10px] tracking-[0.06em] text-[#6B66F7] bg-[#EDEBFF] px-1.5 py-px rounded pointer-events-none" title={ __( "Left empty, this row shows the product's ACF field.", 'specifico' ) }>ACF</span>
+                                                    <SourceChip
+                                                        source={input.source}
+                                                        acfTitle={ __( "Left empty, this row shows the product's ACF field.", 'specifico' ) }
+                                                        wooTitle={ __( "Left empty, this row shows the product's WooCommerce data, as last saved.", 'specifico' ) }
+                                                        className="absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none"
+                                                    />
                                                 )}
                                             </div>
                                         );
@@ -691,6 +722,17 @@ const VariationValues = ({ variations, activeVariation, onSelectVariation, group
         return null;
     }
 
+    // What the shopper sees while the field is empty: the variation's own
+    // WooCommerce value on a linked row, else the product's value.
+    const sourced = variations.find((v) => v.id === activeVariation)?.sourced || {};
+    const placeholderFor = (cell) => {
+        if (!cell) {
+            return '';
+        }
+        const own = cell.source && !cell.typed ? sourced[cell.source] : '';
+        return own || cell.value || cell.sourceValue || cell.fallback || '';
+    };
+
     return (
         <div className="border border-[#EFEFF4] rounded-xl overflow-hidden">
             <div className="px-4 py-3.5 bg-[#FAFAFC] border-b border-[#EFEFF4] flex items-center justify-between gap-3 flex-wrap">
@@ -736,7 +778,7 @@ const VariationValues = ({ variations, activeVariation, onSelectVariation, group
                                         <input
                                             type="text"
                                             value={values[rowKey] ?? ''}
-                                            placeholder={row[1]?.value || ''}
+                                            placeholder={placeholderFor(row[1])}
                                             onChange={(e) => onChange(rowKey, e.target.value)}
                                             className={META_FIELD + ' placeholder:!text-[#A2A2B4]'}
                                         />
@@ -747,7 +789,7 @@ const VariationValues = ({ variations, activeVariation, onSelectVariation, group
                         </div>
                     ))}
                     <div className="mt-3 flex items-center justify-between gap-3 flex-wrap">
-                        <div className="font-medium text-[11.5px] text-[#9A9AAE]">{ __( 'Empty fields inherit the product value. Attribute rows update automatically and cannot be edited here.', 'specifico' ) }</div>
+                        <div className="font-medium text-[11.5px] text-[#9A9AAE]">{ __( "Empty fields inherit the product value. Rows linked to WooCommerce show the variation's own value. Attribute rows update automatically and cannot be edited here.", 'specifico' ) }</div>
                         <div className="flex items-center gap-2">
                             <button type="button" onClick={onReset} className="h-8 px-3 bg-white border border-[#E7E7EF] rounded-lg font-bold text-[12px] text-[#77778B] hover:bg-[#F5F5F9] transition-colors">
                                 { __( 'Reset variation', 'specifico' ) }

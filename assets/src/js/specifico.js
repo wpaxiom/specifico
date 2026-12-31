@@ -301,6 +301,13 @@ import( '../sass/specifico.css' );
 					return;
 				}
 
+				// A row linked to the attribute can hold a value typed for this
+				// variation, which wins over the chosen option's name.
+				var row = cell.getAttribute( 'data-specifico-row' );
+				if ( deltas && Object.prototype.hasOwnProperty.call( deltas, row ) && ! cell.closest( '[data-specifico-auto]' ) ) {
+					return;
+				}
+
 				var select = form.querySelector( 'select[name="' + attributeName + '"]' );
 				var label = '';
 				if ( select && select.value && select.selectedIndex >= 0 ) {

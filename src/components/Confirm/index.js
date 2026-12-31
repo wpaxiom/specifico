@@ -9,7 +9,7 @@ import { __ } from '@wordpress/i18n';
 // The dialog lives at the end of <body>, so its backdrop covers the whole admin
 // (menu and toolbar included). The wrapper's class keeps the plugin's scoped
 // styles working there.
-const host = () => {
+export const dialogHost = () => {
     let el = document.getElementById( 'specifico-dialog-root' );
     if ( ! el ) {
         el = document.createElement( 'div' );
@@ -61,7 +61,7 @@ const Dialog = ( { title, message, confirmLabel, cancelLabel, danger, onConfirm,
                 </div>
             </div>
         </div>,
-        host()
+        dialogHost()
     );
 };
 

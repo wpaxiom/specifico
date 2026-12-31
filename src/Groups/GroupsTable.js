@@ -5,6 +5,7 @@ import Api from "./../Utilites/Api";
 import IndeterminateCheckbox from "../components/IndeterminateCheckbox";
 import PostMetaRepeater, { groupGridClass, showSourceColumn } from "../components/PostMetaRepeater";
 import { moveItem } from "../components/Sortable";
+import AttributePicker from "../components/AttributePicker";
 import { useToast } from "../components/Toast";
 import { useConfirm, useLeaveWarning, discardChanges } from "../components/Confirm";
 import {
@@ -20,8 +21,11 @@ import TableFooter from "../components/TableFooter";
 import Rotate from "../components/Icons/Rotate";
 import DeleteProgress from "../components/DeleteProgress";
 
-// ACF fields a row can read from, printed by Admin\Menu. Empty when ACF is off.
+// Product fields a row can read from, printed by Admin\Menu: WooCommerce
+// attributes and product data, and ACF fields when ACF is on.
 const SOURCE_FIELDS = Array.isArray( specificoAdminSettings?.sources?.fields ) ? specificoAdminSettings.sources.fields : [];
+const HAS_WOOCOMMERCE = !! specificoAdminSettings?.sources?.wc;
+const WC_ATTRIBUTES = SOURCE_FIELDS.filter( ( f ) => 'wc_attr' === f.type );
 
 const CARD = "bg-white border border-[#ECECF3] rounded-2xl shadow-[0_1px_2px_rgba(20,20,45,0.04),0_18px_40px_-24px_rgba(30,28,80,0.18)]";
 const GROUP_GRID = "46px 120px minmax(150px,1fr) minmax(150px,1fr) 50px";
@@ -95,6 +99,7 @@ const GroupsTable = () => {
     const savedRef = useRef( false );
     const [ toast, showToast ] = useToast();
     const [ dialog, confirm ] = useConfirm();
+    const [ isPicking, setIsPicking ] = useState( false );
 
     // The editor's content as last loaded or saved; anything else is unsaved.
     const editorState = ( t, attrs ) => JSON.stringify( { t, attrs } );
@@ -359,6 +364,16 @@ const GroupsTable = () => {
         setAttributes([...attributes, { attributeName: '', attributeValue: '', attributeType: 'text', defaultValue: '' }]);
     };
 
+    // One linked row per chosen attribute. The blank starter row of a new group
+    // makes way for them.
+    const handleAddFromAttributes = ( chosen ) => {
+        setAttributes( ( prev ) => [
+            ...prev.filter( ( a ) => a.id || a.attributeName || a.attributeValue || a.source ),
+            ...chosen.map( ( a ) => ( { attributeName: a.name, attributeValue: '', attributeType: 'text', defaultValue: '', source: a.value } ) ),
+        ] );
+        setIsPicking( false );
+    };
+
     const handleChange = (index, field, value) => {
         const updatedFields = [...attributes];
         updatedFields[index][field] = value;
@@ -517,11 +532,13 @@ const GroupsTable = () => {
                             onChange={handleChange}
                             onRemoveField={handleRemoveField}
                             onMoveField={handleMoveField}
+                            onAddFromAttributes={WC_ATTRIBUTES.length ? () => setIsPicking( true ) : undefined}
                             sourceFields={SOURCE_FIELDS}
+                            hasWooCommerce={HAS_WOOCOMMERCE}
                         />
                         {SOURCE_FIELDS.length > 0 && (
                             <div className="px-6 pb-[18px] -mt-1 font-medium text-[12px] text-[#9A9AAE]">
-                                { __( "A row set to read an ACF field shows that field's value on each product. The typed value is used when the field is empty, and a value entered on the product still wins.", 'specifico' ) }
+                                { __( "A row can read its value from a WooCommerce attribute, product data or an ACF field. The typed value is used when a product has none, and a value entered on the product still wins.", 'specifico' ) }
                             </div>
                         )}
                     </div>
@@ -529,6 +546,14 @@ const GroupsTable = () => {
             )}
             { toast }
             { dialog }
+            { isPicking && (
+                <AttributePicker
+                    attributes={ WC_ATTRIBUTES }
+                    linked={ attributes.map( ( a ) => a.source ).filter( Boolean ) }
+                    onAdd={ handleAddFromAttributes }
+                    onClose={ () => setIsPicking( false ) }
+                />
+            ) }
         </div>
     );
 };
