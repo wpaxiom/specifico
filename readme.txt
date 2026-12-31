@@ -7,7 +7,7 @@ Tested up to: 7.2
 WC requires at least: 6.3
 WC tested up to: 11.3
 Requires PHP: 7.4
-Stable tag: 1.0.13
+Stable tag: 1.0.14
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -27,6 +27,7 @@ The [Specifico tutorials playlist](https://www.youtube.com/playlist?list=PLZjTQO
 * [Add Product Specs to WooCommerce](https://www.youtube.com/watch?v=lNAtGRf2PnA&list=PLZjTQOjxY6Ec): install Specifico, build groups and a specification table, and show it on a product.
 * [Map Product Specs by Category](https://www.youtube.com/watch?v=viTkmjvzmho&list=PLZjTQOjxY6Ec): assign one table to a whole product category with a mapping rule.
 * [Override Product Specs for One Product](https://www.youtube.com/watch?v=kzHpDCn-Ric&list=PLZjTQOjxY6Ec): change a few values on one product while it keeps following its mapped table, or give it a custom table.
+* [Reorder Product Specs by Drag and Drop](https://www.youtube.com/watch?v=XSmlc_RDcms&list=PLZjTQOjxY6Ec): drag the attributes in a group, the groups in a table and your mapping rules into any order, with each product's own values kept on their rows.
 * [Compare Products Side by Side](https://www.youtube.com/watch?v=v5BZBlKYE6s&list=PLZjTQOjxY6Ec): turn on comparison, use the compare tray and drawer, and build a comparison page.
 * [Style Your Spec Table to Match Your Theme](https://www.youtube.com/watch?v=U7gyH3SP-EY&list=PLZjTQOjxY6Ec): pick a table style, set custom colours and spacing, and rename the Specifications tab.
 * [Let AI Build Your Product Spec Tables (MCP)](https://www.youtube.com/watch?v=6DyJmRmda_s&list=PLZjTQOjxY6Ec): connect an AI agent such as Claude Code and have it create specification tables for you.
@@ -36,6 +37,7 @@ The [Specifico tutorials playlist](https://www.youtube.com/playlist?list=PLZjTQO
 = Key Features =
 * A structured product specification table shown in a dedicated "Specifications" tab on the product page, keeping key product information organized and easy to scan.
 * Reusable attribute groups so common specs (Dimensions, Materials, Connectivity, etc.) are defined once and reused everywhere.
+* Drag to reorder the attributes in a group, the groups in a table, your mapping rules and the rows of a product's own table. Values that products saved move with their rows.
 * Category, tag, and per-product mapping rules to decide which table each product uses - no manual assignment needed.
 * Per-product overrides: inherit values from the mapped table, or customize values for a single product while labels stay locked to the mapping.
 * Variable product support: set specification values per variation and let the table follow the variation selected by the shopper.
@@ -57,9 +59,9 @@ The [Specifico tutorials playlist](https://www.youtube.com/playlist?list=PLZjTQO
 = How to Use =
 After activating the plugin (WooCommerce must be active), you'll find Specifico under its own admin menu. The typical workflow:
 
-1. **Create attribute groups** - Go to *Specifico → Groups* and add a group (for example, "Dimensions"). Add the attributes that belong to it, such as Height, Width, and Weight. If Advanced Custom Fields is active, each attribute can read its value from an ACF field under "Value from".
-2. **Build a specification table** - Go to *Specifico → Specifications* and create a table. Add one or more groups to it to assemble the full set of specs for a type of product.
-3. **Map tables to products** - Go to *Specifico → Mapping* and create rules that assign a specification table to products by category, tag, or specific product ID. Products matching a rule automatically use that table.
+1. **Create attribute groups** - Go to *Specifico → Groups* and add a group (for example, "Dimensions"). Add the attributes that belong to it, such as Height, Width, and Weight, and drag the handle beside a row to change its place. If Advanced Custom Fields is active, each attribute can read its value from an ACF field under "Value from".
+2. **Build a specification table** - Go to *Specifico → Specifications* and create a table. Add one or more groups to it to assemble the full set of specs for a type of product, and drag them into the order the table should show.
+3. **Map tables to products** - Go to *Specifico → Mapping* and create rules that assign a specification table to products by category, tag, or specific product ID. Products matching a rule automatically use that table. Rules are checked from the top, so drag the most specific rule up.
 4. **Adjust a single product (optional)** - On the WooCommerce product edit screen, open the *Specification Settings* panel. Enable the Specifications tab, then either inherit the mapped values or switch to "Customize" to set per-product values. For a variable product, choose each variation in the per-variation section and enter only the values that differ; empty fields continue to inherit the product value.
 5. **Style the table** - Go to *Specifico → Settings* to choose the table style that best matches your theme.
 6. **Enable product comparison (optional)** - In *Specifico → Settings*, turn on comparison and choose where the "Add to compare" buttons appear (single product page, shop/archive loop). Shoppers can then add products to the compare tray and open a side-by-side comparison. Use the `[specifico_compare ids="1,2,3"]` shortcode or the Comparison Table block to embed a comparison on a dedicated page.
@@ -141,6 +143,9 @@ Yes. Google's Product detail attribute is made for spec tables. In Product Feed 
 = Can I link straight to the specifications? =
 Yes. Add `#specifications` to a product's URL, for example in a "See full specs" link in the short description. The page opens with the Specifications tab selected and scrolls to it. On a page where the table comes from the `[specifico]` shortcode or a block, the link scrolls to the first table.
 
+= Can I change the order of attributes, groups or mapping rules? =
+Yes. Every list you build has a drag handle on each row: the attributes in a group, the groups in a table, the mapping rules, and the groups and rows of a product's own table. Drag a row, or focus its handle and press the up or down arrow key, then save. Values that products entered for a row move with it.
+
 = Does Specifico work with WPML or Polylang? =
 Yes. Specification tables and attribute groups are shared across languages, and their labels and default values are translated as strings: open WPML String Translation or Polylang's Languages > Translations screen and filter by "Specifico". Per-product values are translated with the product itself, and translated products keep the table their mapping rule assigns.
 
@@ -178,6 +183,17 @@ To build the plugin from source:
 3. `npm run build` - compile `src/` and `assets/src/` into `build/` and `assets/dist/`.
 
 == Changelog ==
+
+= 1.0.14 =
+* New: Drag to reorder. The attributes in a group, the groups in a table, the mapping rules, and the groups and rows of a product's own table each have a handle: drag it, or focus it and press the up or down arrow key.
+* New: Values that products saved for a row or group move with it when you reorder. They used to be stored by position, so they stayed behind on the wrong label.
+* Fix: Removing an attribute from a group, or a group from a table, no longer shifts the values products saved for the rows after it.
+* Improve: Saving a group or table keeps the editor open and shows a confirmation. Mapping, Settings and Export confirm their saves too, and a failed save shows an error instead of failing silently.
+* Improve: Deleting a group or table, one at a time or in bulk, asks first and then says how many were deleted.
+* Improve: A mapping rule with many values stays on one line: the first two values, then a count such as "+3" that names the rest when you point at it. Selected values are ticked in the list, and clicking one removes it.
+* Improve: Closing a group or table editor, or leaving Mapping or Settings, with unsaved changes asks before discarding them.
+* Fix: The group and table editors, Mapping and Settings no longer show an empty form while their data loads, and Save stays off until it has loaded. If loading fails, nothing can be saved over your data, and the product's Specification Settings box no longer turns specifications off on Update.
+* Dev: The AI agent tool `update-group` accepts `row_order` to reorder a group's rows.
 
 = 1.0.13 =
 * New: Product feed support for Product Feed PRO and CTX Feed. Every specification row appears as a source field under a "Specifico" group in their field mapping, so you can send Brand, Model Number, Color or any other spec to Google Shopping and other channels. Each product and each variation gets the value its Specifications tab shows. CTX Feed needs version 8.0.27 or later.
@@ -293,6 +309,9 @@ To build the plugin from source:
 * Initial release.
 
 == Upgrade Notice ==
+
+= 1.0.14 =
+Drag to reorder attributes, groups and mapping rules, with product values kept on their rows, plus safer saving and deleting in the admin. Recommended for all users.
 
 = 1.0.13 =
 Adds Product Feed PRO and CTX Feed support: send any specification row, or the whole table as Google product details, to Google Shopping and other product feeds.

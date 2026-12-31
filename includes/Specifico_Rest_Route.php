@@ -463,7 +463,14 @@ class Specifico_Rest_Route {
 			}
 		}
 
+		// Group order before the save, so product values can follow their groups.
+		$old_groups = get_post_meta( (int) $res['id'], '_specifico_groups', true );
+
 		$post_id = wp_update_post( $args, true );
+
+		if ( ! is_wp_error( $post_id ) && isset( $args['meta_input']['_specifico_groups'] ) ) {
+			$this->remap_table_groups( (int) $res['id'], $old_groups, $args['meta_input']['_specifico_groups'] );
+		}
 
 		return rest_ensure_response( $post_id );
 	}
@@ -626,26 +633,226 @@ class Specifico_Rest_Route {
 	 */
 	public function update_group( $res ) {
 
-		$data = $res->get_json_params();
-		$args = array(
-			'ID'          => $res['id'],
+		$group_id = (int) $res['id'];
+		$data     = $res->get_json_params();
+		$args     = array(
+			'ID'          => $group_id,
 			'post_title'  => $data['title'],
 			'post_author' => get_current_user_id(),
 			'post_status' => 'publish',
 			'post_type'   => 'specifico-groups',
 		);
 
+		// Row order before the save, so product values can follow their rows.
+		$old_ids = array_column( $this->sanitize_group_attributes( get_post_meta( $group_id, '_specifico_attr', true ), $group_id ), 'id' );
+
 		if ( ! empty( $data['meta'] ) ) {
 			foreach ( $data['meta'] as $meta_key => $values ) {
+				// Rows loaded for editing carry their IDs (get_group backfills
+				// them), so a row without one is new and gets a fresh ID.
 				$args['meta_input'][ $meta_key ] = '_specifico_attr' === $meta_key
-					? $this->sanitize_group_attributes( $values, (int) $res['id'] )
+					? $this->sanitize_group_attributes( $values )
 					: $values;
 			}
 		}
 
 		$post_id = wp_update_post( $args, true );
 
+		if ( ! is_wp_error( $post_id ) && isset( $args['meta_input']['_specifico_attr'] ) ) {
+			$this->remap_group_rows( $group_id, $old_ids, array_column( $args['meta_input']['_specifico_attr'], 'id' ) );
+		}
+
 		return rest_ensure_response( $post_id );
+	}
+
+	/**
+	 * Keep product values on their rows when a group's rows move.
+	 *
+	 * Products that inherit a table store their own values by position,
+	 * `_specifico_inherit_values[ group index ][ row index ]`. When rows of a
+	 * group are reordered or removed, every product whose table uses that group
+	 * has its values moved to the rows' new positions, and values of removed
+	 * rows are dropped. Appending rows changes no positions and touches nothing.
+	 *
+	 * @param int   $group_id Group post ID.
+	 * @param array $old_ids  Row IDs in their order before the save.
+	 * @param array $new_ids  Row IDs in their order after the save.
+	 * @return int Number of products updated.
+	 */
+	private function remap_group_rows( $group_id, array $old_ids, array $new_ids ) {
+		$map = self::position_map( $old_ids, $new_ids );
+		if ( null === $map ) {
+			return 0;
+		}
+
+		// Where this group sits in each table that uses it.
+		$positions = [];
+		$table_ids = get_posts( [
+			'post_type'      => 'specifico-table',
+			'post_status'    => 'any',
+			'posts_per_page' => -1,
+			'fields'         => 'ids',
+		] );
+
+		foreach ( $table_ids as $table_id ) {
+			foreach ( array_values( (array) get_post_meta( $table_id, '_specifico_groups', true ) ) as $gi => $group ) {
+				if ( is_array( $group ) && (int) ( $group['value'] ?? 0 ) === (int) $group_id ) {
+					$positions[ (int) $table_id ][] = $gi;
+				}
+			}
+		}
+
+		return $this->rewrite_inherit_values(
+			array_keys( $positions ),
+			static function ( array $values, $table_id ) use ( $positions, $map ) {
+				foreach ( $positions[ $table_id ] as $gi ) {
+					if ( isset( $values[ $gi ] ) && is_array( $values[ $gi ] ) ) {
+						$values[ $gi ] = self::move_keys( $values[ $gi ], $map );
+					}
+				}
+				return $values;
+			}
+		);
+	}
+
+	/**
+	 * Keep product values on their groups when a table's groups move.
+	 *
+	 * Same as remap_group_rows(), one level up: values are stored under the
+	 * group's position in the table, so reordering or removing groups moves or
+	 * drops them. A group used twice is matched occurrence by occurrence.
+	 *
+	 * @param int   $table_id   Table post ID.
+	 * @param mixed $old_groups Table `_specifico_groups` before the save.
+	 * @param mixed $new_groups Table `_specifico_groups` after the save.
+	 * @return int Number of products updated.
+	 */
+	private function remap_table_groups( $table_id, $old_groups, $new_groups ) {
+		$map = self::position_map( self::group_occurrences( $old_groups ), self::group_occurrences( $new_groups ) );
+		if ( null === $map ) {
+			return 0;
+		}
+
+		return $this->rewrite_inherit_values(
+			[ $table_id ],
+			static function ( array $values ) use ( $map ) {
+				return self::move_keys( $values, $map );
+			}
+		);
+	}
+
+	/**
+	 * Label each group in a table list by ID and occurrence ("12#0", "12#1").
+	 *
+	 * @param mixed $groups Table `_specifico_groups`: [ { value, label }, ... ].
+	 * @return string[]
+	 */
+	private static function group_occurrences( $groups ) {
+		$seen = [];
+		$out  = [];
+
+		foreach ( array_values( (array) $groups ) as $group ) {
+			$id     = is_array( $group ) ? (int) ( $group['value'] ?? 0 ) : 0;
+			$n      = $seen[ $id ] ?? 0;
+			$out[]  = $id . '#' . $n;
+			$seen[ $id ] = $n + 1;
+		}
+
+		return $out;
+	}
+
+	/**
+	 * Map each old position to its new one by identity.
+	 *
+	 * @param array $old_ids Identities in their old order.
+	 * @param array $new_ids Identities in their new order.
+	 * @return array|null [ old index => new index or null when removed ], or
+	 *                    null when no position changes.
+	 */
+	private static function position_map( array $old_ids, array $new_ids ) {
+		$new_index = array_flip( array_map( 'strval', array_values( $new_ids ) ) );
+		$map       = [];
+		$moved     = false;
+
+		foreach ( array_values( $old_ids ) as $old => $id ) {
+			$map[ $old ] = $new_index[ (string) $id ] ?? null;
+			$moved       = $moved || $map[ $old ] !== $old;
+		}
+
+		return $moved ? $map : null;
+	}
+
+	/**
+	 * Re-key a position-keyed list with a position map, dropping removed entries.
+	 *
+	 * @param array $list [ position => value ].
+	 * @param array $map  From position_map().
+	 * @return array
+	 */
+	private static function move_keys( array $list, array $map ) {
+		$out = [];
+
+		foreach ( $list as $position => $value ) {
+			$to = $map[ (int) $position ] ?? null;
+			if ( null !== $to ) {
+				$out[ $to ] = $value;
+			}
+		}
+		ksort( $out );
+
+		return $out;
+	}
+
+	/**
+	 * Rewrite the saved values of every product that inherits one of the given tables.
+	 *
+	 * @param int[]    $table_ids Table post IDs.
+	 * @param callable $rewrite   Receives the product's `_specifico_inherit_values`
+	 *                            and the table ID, returns the new values.
+	 * @return int Number of products updated.
+	 */
+	private function rewrite_inherit_values( array $table_ids, callable $rewrite ) {
+		$table_ids = array_map( 'intval', $table_ids );
+		if ( ! $table_ids ) {
+			return 0;
+		}
+
+		$product_ids = get_posts( [
+			'post_type'      => 'product',
+			'post_status'    => array_keys( get_post_stati() ),
+			'posts_per_page' => -1,
+			'fields'         => 'ids',
+			'meta_key'       => '_specifico_inherit_values', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- Runs only when saved rows or groups move.
+			'lang'           => '', // Polylang: every language.
+		] );
+
+		$updated = 0;
+
+		foreach ( $product_ids as $product_id ) {
+			$values = get_post_meta( $product_id, '_specifico_inherit_values', true );
+			if ( ! is_array( $values ) || ! $values ) {
+				continue;
+			}
+
+			$match = Mapping_Resolver::resolve( $product_id );
+			if ( ! $match || ! in_array( (int) $match['table_id'], $table_ids, true ) ) {
+				continue;
+			}
+
+			$new = array_filter( $rewrite( $values, (int) $match['table_id'] ) );
+			if ( $new === $values ) {
+				continue;
+			}
+
+			if ( $new ) {
+				update_post_meta( $product_id, '_specifico_inherit_values', $new );
+			} else {
+				delete_post_meta( $product_id, '_specifico_inherit_values' );
+			}
+			++$updated;
+		}
+
+		return $updated;
 	}
 
 	/**
@@ -657,6 +864,7 @@ class Specifico_Rest_Route {
 	 */
 	private function sanitize_group_attributes( $attributes, $group_id = 0 ) {
 		$clean = [];
+		$seen  = [];
 
 		foreach ( (array) $attributes as $index => $attribute ) {
 			if ( ! is_array( $attribute ) ) {
@@ -668,6 +876,13 @@ class Specifico_Rest_Route {
 				: ( $group_id
 					? 'group-' . (int) $group_id . '-row-' . (int) $index
 					: sanitize_key( wp_generate_uuid4() ) );
+
+			// Row IDs must stay unique: product values and variation values
+			// are matched to rows by them.
+			if ( '' === $row_id || isset( $seen[ $row_id ] ) ) {
+				$row_id = sanitize_key( wp_generate_uuid4() );
+			}
+			$seen[ $row_id ] = true;
 
 			$row = [
 				'id'             => $row_id,

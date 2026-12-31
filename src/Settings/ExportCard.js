@@ -1,17 +1,19 @@
 import React, { useState } from 'react';
 import { __ } from '@wordpress/i18n';
 import Api from '../Utilites/Api';
+import { useToast } from '../components/Toast';
 import Switch from '../components/Switch';
 
 const CARD = "bg-white border border-[#ECECF3] rounded-2xl shadow-[0_1px_2px_rgba(20,20,45,0.04),0_18px_40px_-24px_rgba(30,28,80,0.18)]";
 
 /**
- * Export card — downloads all Specifico data (tables, groups, mapping, settings
+ * Export card: downloads all Specifico data (tables, groups, mapping, settings
  * and, optionally, per-product specification data) as a portable JSON file.
  */
 const ExportCard = ( { loading = false } ) => {
     const [ includeProducts, setIncludeProducts ] = useState( true );
     const [ busy, setBusy ] = useState( false );
+    const [ toast, showToast ] = useToast();
 
     const handleExport = () => {
         setBusy( true );
@@ -31,6 +33,10 @@ const ExportCard = ( { loading = false } ) => {
             link.click();
             link.remove();
             window.URL.revokeObjectURL( url );
+            showToast( __( 'Export file downloaded.', 'specifico' ) );
+        } ).catch( ( error ) => {
+            console.error( 'Error exporting:', error );
+            showToast( __( 'The export could not be created. Please try again.', 'specifico' ), 'error' );
         } ).finally( () => {
             setBusy( false );
         } );
@@ -76,6 +82,7 @@ const ExportCard = ( { loading = false } ) => {
                     </div>
                 </div>
             ) }
+            { toast }
         </div>
     );
 };

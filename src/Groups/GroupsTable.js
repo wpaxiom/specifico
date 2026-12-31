@@ -1,9 +1,12 @@
 /* global specificoAdminSettings */
-import React, { useState, useEffect } from 'react';
-import { __ } from '@wordpress/i18n';
+import React, { useState, useEffect, useRef } from 'react';
+import { __, _n, sprintf } from '@wordpress/i18n';
 import Api from "./../Utilites/Api";
 import IndeterminateCheckbox from "../components/IndeterminateCheckbox";
 import PostMetaRepeater, { groupGridClass, showSourceColumn } from "../components/PostMetaRepeater";
+import { moveItem } from "../components/Sortable";
+import { useToast } from "../components/Toast";
+import { useConfirm, useLeaveWarning, discardChanges } from "../components/Confirm";
 import {
     useReactTable,
     getCoreRowModel,
@@ -84,11 +87,27 @@ const GroupsTable = () => {
 
     const [ isLoading, setIsLoading ] = useState( false );
     const [ deleteProgress, setDeleteProgress ] = useState( null );
+    const [ isSaving, setIsSaving ] = useState( false );
+    // True while the group opened for editing is on its way; the editor shows
+    // placeholders instead of an empty form that could be saved over it.
+    const [ isLoadingGroup, setIsLoadingGroup ] = useState( false );
+    // Set by a save, so closing the editor refreshes the list behind it.
+    const savedRef = useRef( false );
+    const [ toast, showToast ] = useToast();
+    const [ dialog, confirm ] = useConfirm();
+
+    // The editor's content as last loaded or saved; anything else is unsaved.
+    const editorState = ( t, attrs ) => JSON.stringify( { t, attrs } );
+    const [ baseline, setBaseline ] = useState( '' );
+    const isDirty = showAttributeSection && editorState( title, attributes ) !== baseline;
+    useLeaveWarning( isDirty );
 
     const resetForm = () => {
+        const blank = [{ attributeName: '', attributeValue: '', attributeType: 'text', defaultValue: '' }];
         setTitle('');
-        setAttributes([{ attributeName: '', attributeValue: '', attributeType: 'text', defaultValue: '' }]);
+        setAttributes(blank);
         setIsEditing('');
+        setBaseline( editorState( '', blank ) );
     };
 
     const handleOpenAddPanel = () => {
@@ -96,21 +115,53 @@ const GroupsTable = () => {
         setShowAttributeSection(true);
     };
 
-    const handleSaveAndClose = async () => {
-        if (!title.trim()) return;
-        setShowAttributeSection(false);
-
-        if ( isEditing ) {
-            await updatePost( isEditing );
-        } else {
-            await createPost();
+    // The editor stays open after a save, like a post editor, and a toast
+    // confirms it. Close goes back to the list.
+    const handleSave = async () => {
+        if ( ! title.trim() || isSaving ) return;
+        const updating = !! isEditing;
+        let id;
+        setIsSaving( true );
+        try {
+            id = await savePost();
+        } catch ( error ) {
+            console.error( 'Error saving group:', error );
+            showToast( __( 'The group could not be saved. Please try again.', 'specifico' ), 'error' );
+            setIsSaving( false );
+            return;
         }
-        resetForm();
+        savedRef.current = true;
+        try {
+            // Read the group back: rows added here get their IDs from the server,
+            // and the next save matches rows by ID to keep product values in place.
+            await loadGroup( id );
+            setIsEditing( id );
+        } catch ( error ) {
+            // Without the IDs another save could misplace product values, so
+            // leave the editor instead.
+            console.error( 'Error reloading group:', error );
+            closeEditor();
+        } finally {
+            // The toast and the button change together, once the save is complete.
+            setIsSaving( false );
+            showToast( updating ? __( 'Group updated.', 'specifico' ) : __( 'Group saved.', 'specifico' ) );
+        }
     };
 
-    const handleCancel = () => {
+    const closeEditor = () => {
         resetForm();
         setShowAttributeSection(false);
+        if ( savedRef.current ) {
+            savedRef.current = false;
+            fetchData();
+        }
+    };
+
+    const handleClose = async () => {
+        if ( isDirty && ! await confirm( discardChanges( __( 'Your changes to this group have not been saved.', 'specifico' ) ) ) ) {
+            return;
+        }
+        closeEditor();
     };
 
     const PAGE_SIZE_KEY = 'specifico_groups_page_size';
@@ -178,74 +229,68 @@ const GroupsTable = () => {
             }
         } catch (error) {
             console.error('Error fetching groups:', error);
+            showToast( __( 'The groups could not be loaded. Please reload the page.', 'specifico' ), 'error' );
         } finally {
             setIsLoading( false );
         }
+    };
+
+    const loadGroup = async ( postId ) => {
+        const response = await Api.get(`/specifico/v1/groups/${postId}`);
+        setTitle( response.data.name );
+        setAttributes( response.data.attr );
+        setBaseline( editorState( response.data.name, response.data.attr ) );
     };
 
     const fetchGroup = async ( postId ) => {
         setIsEditing( postId );
         setShowAttributeSection( true );
+        setIsLoadingGroup( true );
         try {
-            setIsLoading( true );
-            const response = await Api.get(`/specifico/v1/groups/${postId}`);
-            setTitle( response.data.name );
-            setAttributes(response.data.attr);
+            await loadGroup( postId );
         } catch (error) {
-            console.error('Error fetching groups:', error);
+            console.error('Error fetching group:', error);
+            showToast( __( 'The group could not be loaded. Please try again.', 'specifico' ), 'error' );
+            closeEditor();
         } finally {
-            setIsLoading( false );
+            setIsLoadingGroup( false );
         }
     };
 
-    const createPost = async () => {
-        try {
-            setIsLoading( true );
-            await Api.post(
-                '/specifico/v1/groups',
-                {
-                    title: title,
-                    status: 'publish',
-                    meta: {
-                        _specifico_attr: attributes,
-                    }
-                }
-            );
-            await fetchData(); // Fetch posts again to update the list
-        } catch (error) {
-            console.error('Error creating group:', error);
-        } finally {
-            setIsLoading( false );
+    // Create or update the group; resolves to its ID, throws when the save fails.
+    const savePost = async () => {
+        const body = { title, meta: { _specifico_attr: attributes } };
+        if ( isEditing ) {
+            await Api.put( `/specifico/v1/groups/${ isEditing }`, body );
+            return isEditing;
         }
-    };
-
-    const updatePost = async (postId) => {
-        try {
-            setIsLoading( true );
-            await Api.put(
-                `/specifico/v1/groups/${postId}`,
-                {
-                    title: title,
-                    meta: {
-                        _specifico_attr: attributes,
-                    }
-                }
-            );
-            await fetchData(); // Fetch posts again to update the list
-        } catch (error) {
-            console.error('Error updating group:', error);
-        } finally {
-            setIsLoading( false );
+        const response = await Api.post( '/specifico/v1/groups', { ...body, status: 'publish' } );
+        const id = parseInt( response.data, 10 );
+        if ( ! id ) {
+            throw new Error( 'No group ID in the response' );
         }
+        return id;
     };
 
     const deletePost = async (postId) => {
+        const name = data.find( ( row ) => String( row.id ) === String( postId ) )?.name || '';
+        const ok = await confirm( {
+            /* translators: %s: group name. */
+            title: sprintf( __( 'Delete "%s"?', 'specifico' ), name ),
+            message: __( 'This permanently deletes the group and cannot be undone.', 'specifico' ),
+            confirmLabel: __( 'Delete group', 'specifico' ),
+            danger: true,
+        } );
+        if ( ! ok ) return;
         try {
             setIsLoading( true );
             await Api.delete(`/specifico/v1/groups/${postId}`);
+            /* translators: %s: group name. */
+            showToast( sprintf( __( '"%s" deleted.', 'specifico' ), name ) );
             fetchData(); // Fetch posts again to update the list
         } catch (error) {
             console.error('Error deleting group:', error);
+            showToast( __( 'The group could not be deleted. Please try again.', 'specifico' ), 'error' );
         } finally {
             setIsLoading( false );
         }
@@ -255,7 +300,17 @@ const GroupsTable = () => {
         if ( ! posts || ! posts.length ) return;
 
         const total = posts.length;
+        const ok = await confirm( {
+            /* translators: %d: number of groups. */
+            title: sprintf( _n( 'Delete %d group?', 'Delete %d groups?', total, 'specifico' ), total ),
+            message: __( 'This permanently deletes the selected groups and cannot be undone.', 'specifico' ),
+            confirmLabel: __( 'Delete', 'specifico' ),
+            danger: true,
+        } );
+        if ( ! ok ) return;
+
         let done = 0;
+        let failed = 0;
         setDeleteProgress( { total, done } );
 
         // Bring the progress card into view at the top of the page.
@@ -273,6 +328,7 @@ const GroupsTable = () => {
                     await Api.delete(`/specifico/v1/groups/${postId}`);
                 } catch (error) {
                     console.error('Error deleting group:', postId, error);
+                    failed++;
                 }
                 done++;
                 setDeleteProgress( { total, done } );
@@ -287,6 +343,15 @@ const GroupsTable = () => {
             console.error('Error deleting groups:', error);
         } finally {
             setDeleteProgress( null );
+        }
+
+        const deleted = total - failed;
+        if ( failed ) {
+            /* translators: 1: number of groups deleted, 2: number selected. */
+            showToast( sprintf( __( '%1$d of %2$d groups deleted. The others could not be deleted; please try again.', 'specifico' ), deleted, total ), 'error' );
+        } else {
+            /* translators: %d: number of groups. */
+            showToast( sprintf( _n( '%d group deleted.', '%d groups deleted.', deleted, 'specifico' ), deleted ) );
         }
     };
 
@@ -306,6 +371,19 @@ const GroupsTable = () => {
         setAttributes(updatedFields);
     };
 
+    // Products keep the values they saved for a row when it moves: the server
+    // matches rows by ID on save.
+    const handleMoveField = (from, to) => {
+        setAttributes((prev) => moveItem(prev, from, to));
+    };
+
+    let saveLabel = <><span className="text-[18px] leading-none -mt-px">+</span> { __( 'Save Group', 'specifico' ) }</>;
+    if ( isSaving ) {
+        saveLabel = isEditing ? __( 'Updating…', 'specifico' ) : __( 'Saving…', 'specifico' );
+    } else if ( isEditing ) {
+        saveLabel = <><Rotate /> { __( 'Update Group', 'specifico' ) }</>;
+    }
+
     const primaryBtn = "whitespace-nowrap inline-flex items-center gap-[7px] h-[38px] px-[18px] bg-[#6B66F7] text-white border-none rounded-[11px] font-bold text-[13.5px] cursor-pointer shadow-[0_5px_14px_-4px_rgba(107,102,247,0.55)] hover:bg-[#5a55e8] disabled:opacity-50 disabled:cursor-not-allowed transition-colors";
     const secondaryBtn = "whitespace-nowrap inline-flex items-center gap-[7px] h-[38px] px-[18px] bg-white border border-[#E7E7EF] rounded-[11px] text-[#54546A] font-bold text-[13.5px] cursor-pointer hover:bg-[#F5F5F9] transition-colors";
 
@@ -323,13 +401,9 @@ const GroupsTable = () => {
                 <div className="flex-none flex gap-2.5">
                     { showAttributeSection ?
                         <>
-                            <button type="button" onClick={handleCancel} className={secondaryBtn}>{ __( 'Cancel', 'specifico' ) }</button>
-                            <button type="button" disabled={!title.trim()} className={primaryBtn} onClick={handleSaveAndClose}>
-                                { isEditing ?
-                                    <><Rotate /> { __( 'Update Group', 'specifico' ) }</>
-                                    :
-                                    <><span className="text-[18px] leading-none -mt-px">+</span> { __( 'Save Group', 'specifico' ) }</>
-                                }
+                            <button type="button" onClick={handleClose} className={secondaryBtn}>{ __( 'Close', 'specifico' ) }</button>
+                            <button type="button" disabled={!title.trim() || isSaving || isLoadingGroup} className={primaryBtn} onClick={handleSave}>
+                                { saveLabel }
                             </button>
                         </>
                         :
@@ -397,7 +471,31 @@ const GroupsTable = () => {
                 </div>
             )}
 
-            { showAttributeSection && (
+            { showAttributeSection && isLoadingGroup && (
+                <div className="flex flex-col gap-5" aria-busy="true">
+                    <div className={`${CARD} overflow-hidden`}>
+                        <div className="px-6 py-4 border-b border-[#EFEFF4] font-extrabold text-[15px] text-[#23232E]">{ __( 'Group Name', 'specifico' ) }</div>
+                        <div className="grid grid-cols-[200px_1fr] items-center gap-5 px-6 py-5">
+                            <span className="h-[13px] w-[120px] rounded bg-[#ECEBFF] animate-pulse" />
+                            <span className="h-[38px] rounded-[10px] bg-[#ECEBFF] animate-pulse" />
+                        </div>
+                    </div>
+                    <div className={`${CARD} overflow-hidden`}>
+                        <div className="px-6 py-3.5 border-b border-[#EFEFF4] font-bold text-[10.5px] tracking-[0.09em] uppercase text-[#A2A2B4]">{ __( 'Loading attributes…', 'specifico' ) }</div>
+                        { [ 0, 1, 2, 3 ].map( ( k ) => (
+                            <div key={ k } className={ `grid ${ groupGridClass( false ) } gap-3.5 items-center px-6 py-3.5 border-b border-[#F3F3F8]` }>
+                                <span />
+                                <span className="h-[38px] rounded-[10px] bg-[#ECEBFF] animate-pulse" />
+                                <span className="h-[38px] rounded-[10px] bg-[#ECEBFF] animate-pulse" />
+                                <span className="h-[38px] rounded-[10px] bg-[#ECEBFF] animate-pulse" />
+                                <span className="h-[38px] w-[38px] rounded-[10px] bg-[#ECEBFF] animate-pulse" />
+                            </div>
+                        ) ) }
+                    </div>
+                </div>
+            )}
+
+            { showAttributeSection && ! isLoadingGroup && (
                 <div className="flex flex-col gap-5">
                     <div className={`${CARD} overflow-hidden`}>
                         <div className="px-6 py-4 border-b border-[#EFEFF4] font-extrabold text-[15px] text-[#23232E]">{ __( 'Group Name', 'specifico' ) }</div>
@@ -409,7 +507,7 @@ const GroupsTable = () => {
 
                     <div className={`${CARD} overflow-hidden`}>
                         <div className={ `grid ${ groupGridClass( showSourceColumn( attributes, SOURCE_FIELDS ) ) } gap-3.5 px-6 py-3.5 border-b border-[#EFEFF4] font-bold text-[10.5px] tracking-[0.09em] uppercase text-[#A2A2B4]` }>
-                            <span>{ __( 'Attribute Name', 'specifico' ) }</span><span>{ __( 'Attribute Value', 'specifico' ) }</span><span>{ __( 'Type', 'specifico' ) }</span>
+                            <span></span><span>{ __( 'Attribute Name', 'specifico' ) }</span><span>{ __( 'Attribute Value', 'specifico' ) }</span><span>{ __( 'Type', 'specifico' ) }</span>
                             { showSourceColumn( attributes, SOURCE_FIELDS ) && <span>{ __( 'Value from', 'specifico' ) }</span> }
                             <span></span>
                         </div>
@@ -418,6 +516,7 @@ const GroupsTable = () => {
                             onAddField={handleAddField}
                             onChange={handleChange}
                             onRemoveField={handleRemoveField}
+                            onMoveField={handleMoveField}
                             sourceFields={SOURCE_FIELDS}
                         />
                         {SOURCE_FIELDS.length > 0 && (
@@ -428,6 +527,8 @@ const GroupsTable = () => {
                     </div>
                 </div>
             )}
+            { toast }
+            { dialog }
         </div>
     );
 };

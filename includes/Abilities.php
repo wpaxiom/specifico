@@ -366,7 +366,7 @@ class Abilities {
 		self::add(
 			'update-group',
 			__( 'Update an attribute group', 'specifico' ),
-			'Rename a group, append rows, edit rows by id, or remove rows by id. Appending and editing are safe. Removing a row shifts the saved product values of later rows in tables that use this group, so preview with dry_run first.',
+			'Rename a group, append rows, edit rows by id, remove rows by id, or reorder rows. Saved product values follow their rows when rows move, and values of removed rows are deleted, so preview removals with dry_run first.',
 			self::object_schema(
 				[
 					'group_id'       => [ 'type' => 'integer' ],
@@ -386,6 +386,11 @@ class Abilities {
 						],
 					],
 					'remove_row_ids' => [ 'type' => 'array', 'items' => [ 'type' => 'string' ] ],
+					'row_order'      => [
+						'type'        => 'array',
+						'items'       => [ 'type' => 'string' ],
+						'description' => 'Every row id the group keeps (after remove_row_ids), in the order the rows should appear. Rows from add_rows are appended after them.',
+					],
 					'dry_run'        => $dry_run,
 				],
 				[ 'group_id' ]
@@ -416,7 +421,7 @@ class Abilities {
 		self::add(
 			'update-table',
 			__( 'Update a specification table', 'specifico' ),
-			'Rename a table, replace its group list, or enable/disable it. Products store inherited values by group position, so changing the order of existing groups moves their saved values; preview with dry_run first.',
+			'Rename a table, replace its group list (in display order), or enable/disable it. Saved product values follow their groups when groups move, and values of removed groups are deleted, so preview removals with dry_run first.',
 			self::object_schema(
 				[
 					'table_id' => [ 'type' => 'integer' ],
@@ -1062,9 +1067,34 @@ class Abilities {
 			$tables = self::tables_using_group( $group->ID );
 			if ( $tables ) {
 				$warnings[] = sprintf(
-					'Tables using this group: %s. Products that inherit these tables store values by row position, so values saved for rows after a removed row move up by one.',
+					'Tables using this group: %s. Values that products saved for a removed row are deleted.',
 					implode( ', ', wp_list_pluck( $tables, 'name' ) )
 				);
+			}
+		}
+
+		if ( isset( $input['row_order'] ) ) {
+			$order    = array_map( 'sanitize_key', array_map( 'strval', (array) $input['row_order'] ) );
+			$kept_ids = array_column( $attrs, 'id' );
+			$sorted   = $order;
+			sort( $sorted );
+			sort( $kept_ids );
+
+			if ( $sorted !== $kept_ids ) {
+				return new WP_Error( 'specifico_invalid_rows', 'row_order must list every row id the group keeps, each once.' );
+			}
+
+			$by_kept_id = array_column( $attrs, null, 'id' );
+			$reordered  = array_map(
+				static function ( $id ) use ( $by_kept_id ) {
+					return $by_kept_id[ $id ];
+				},
+				$order
+			);
+
+			if ( $reordered !== $attrs ) {
+				$changes[] = sprintf( 'Reorder rows: %s', implode( ', ', array_column( $reordered, 'attributeName' ) ) );
+				$attrs     = $reordered;
 			}
 		}
 
@@ -1203,11 +1233,9 @@ class Abilities {
 				implode( ', ', wp_list_pluck( $groups, 'label' ) )
 			);
 
-			foreach ( $old_ids as $position => $group_id ) {
-				if ( ( $new_ids[ $position ] ?? null ) !== $group_id ) {
-					$warnings[] = 'Existing groups change position. Products that inherit this table store values by group position, so their saved values follow the position, not the group.';
-					break;
-				}
+			$removed = array_diff( $old_ids, $new_ids );
+			if ( $removed ) {
+				$warnings[] = 'Values that products saved for a removed group are deleted.';
 			}
 		}
 

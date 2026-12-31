@@ -1,6 +1,7 @@
 import React from 'react';
 import { __, sprintf } from '@wordpress/i18n';
 import Select from "../Select";
+import { SortHandle, useSortable, useStableKeys } from "../Sortable";
 
 const FIELD = "w-full !h-[38px] !min-h-[38px] box-border !border !border-[#E7E7EF] !rounded-[10px] !bg-white !px-[13px] !py-0 !m-0 font-medium !text-[13px] !text-[#23232E] !shadow-none !outline-none focus:!border-[#6B66F7] focus:!shadow-[0_0_0_3px_rgba(107,102,247,0.16)] focus:!ring-0";
 
@@ -29,18 +30,24 @@ const sourceItems = ( sourceFields, current ) => {
     return items;
 };
 
-// Column layout shared by the rows and the header in GroupsTable. With a value
-// source to pick (ACF active), Type gets a fixed width and "Value from" its own,
-// wider column, so every attribute stays on one row.
+// Column layout shared by the rows and the header in GroupsTable: the drag
+// handle first. With a value source to pick (ACF active), Type gets a fixed
+// width and "Value from" its own, wider column, so every attribute stays on
+// one row.
 export const showSourceColumn = ( metaFields, sourceFields ) => sourceFields.length > 0 || metaFields.some( ( f ) => f.source );
-export const groupGridClass = ( withSource ) => ( withSource ? 'grid-cols-[1fr_1fr_150px_1.4fr_48px]' : 'grid-cols-[1fr_1fr_1fr_48px]' );
+export const groupGridClass = ( withSource ) => ( withSource ? 'grid-cols-[24px_1fr_1fr_150px_1.4fr_48px]' : 'grid-cols-[24px_1fr_1fr_1fr_48px]' );
 
-const PostMetaRepeater = ({ metaFields, onAddField, onChange, onRemoveField, sourceFields = [] }) => {
+const PostMetaRepeater = ({ metaFields, onAddField, onChange, onRemoveField, onMoveField, sourceFields = [] }) => {
     const withSource = showSourceColumn( metaFields, sourceFields );
+    const keyFor = useStableKeys();
+    const { rowProps, handleProps } = useSortable( ( from, to ) => onMoveField( from, to ) );
     return (
         <>
             {metaFields.map((field, index) => (
-                <div key={index} className={ `grid ${ groupGridClass( withSource ) } gap-3.5 items-center px-6 py-3.5 border-b border-[#F3F3F8]` }>
+                <div key={field.id || keyFor(field)} {...rowProps(index)} className={ `grid ${ groupGridClass( withSource ) } gap-3.5 items-center px-6 py-3.5 border-b border-[#F3F3F8]` }>
+                    <SortHandle {...handleProps(index, metaFields.length)} label={ field.attributeName
+                        ? /* translators: %s: attribute name. */ sprintf( __( 'Move %s', 'specifico' ), field.attributeName )
+                        : __( 'Move attribute', 'specifico' ) } />
                     <input type="text" value={field.attributeName} onChange={e => onChange(index, 'attributeName', e.target.value)} placeholder={ __( 'Attribute name', 'specifico' ) } className={FIELD} />
                     <input type="text" value={field.attributeValue} onChange={e => onChange(index, 'attributeValue', e.target.value)} placeholder={ field.source ? __( 'Fallback when the field is empty', 'specifico' ) : __( 'Attribute value', 'specifico' ) } className={FIELD} />
                     <div className="flex flex-col gap-2">

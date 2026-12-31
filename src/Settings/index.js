@@ -7,6 +7,8 @@ import Switch from "../components/Switch";
 import Select from "../components/Select";
 import Form from "../components/Form";
 import SettingsLoader from "../components/Loader/SettingsLoader";
+import { useToast } from "../components/Toast";
+import { useLeaveWarning } from "../components/Confirm";
 
 const CARD = "bg-white border border-[#ECECF3] rounded-2xl shadow-[0_1px_2px_rgba(20,20,45,0.04),0_18px_40px_-24px_rgba(30,28,80,0.18)]";
 const FIELD = "w-full !h-[38px] !min-h-[38px] box-border !border !border-[#E7E7EF] !rounded-[10px] !bg-white !px-[14px] !py-0 !m-0 font-medium !text-[14px] !text-[#23232E] !shadow-none !outline-none focus:!border-[#6B66F7] focus:!shadow-[0_0_0_3px_rgba(107,102,247,0.16)] focus:!ring-0";
@@ -100,9 +102,13 @@ const StyleControl = ( { id, value, onChange, items, panelKey, isCustom, getCoun
 const Settings = () => {
 
     const [ loader , setLoader ] = useState( __( 'Save Settings', 'specifico' ) );
+    const [ toast, showToast ] = useToast();
     const [ btnClass , setBtnClass ] = useState('');
 
     const [ isLoading, setIsLoading ] = useState( true );
+    // A failed load keeps Save off: saving would write the defaults over the
+    // store's real settings.
+    const [ loadError, setLoadError ] = useState( false );
 
     const [ enableSubHeading, setEnableSubHeading] = useState( true );
     const [ styles, setStyles ] = useState( DEFAULT_TABLE_STYLE );
@@ -308,34 +314,55 @@ const [ variableAttributeRows, setVariableAttributeRows ] = useState( true );
         0
     );
 
+    // What Save Settings sends. Compared with the last loaded or saved copy to
+    // warn before leaving the page with unsaved changes.
+    const settingsPayload = {
+        enable_sub_heading: enableSubHeading,
+        styles: styles,
+        custom_styles: customStyles,
+        tab_title: tabTitle,
+        wc_additional_info: wcAdditionalInfo,
+        variable_attribute_rows: variableAttributeRows,
+        show_tab: showTab,
+        ai_agents: aiAgents,
+        enable_comparison: enableComparison,
+        compare_on_single: compareOnSingle,
+        compare_on_archive: compareOnArchive,
+        compare_max: compareMax,
+        compare_highlight: compareHighlight,
+        compare_btn_style: compareBtnStyle,
+        compare_btn_styles: compareBtnStyles,
+        compare_btn_style_archive: compareBtnStyleArchive,
+        compare_btn_styles_archive: compareBtnStylesArchive,
+        compare_table_style: compareTableStyle,
+        compare_table_styles: compareTableStyles,
+        compare_page: comparePage,
+    };
+    const [ savedPayload, setSavedPayload ] = useState( null );
+    const [ needsBaseline, setNeedsBaseline ] = useState( false );
+    useEffect( () => {
+        // Runs after the render that holds the freshly loaded settings.
+        if ( needsBaseline ) {
+            setSavedPayload( JSON.stringify( settingsPayload ) );
+            setNeedsBaseline( false );
+        }
+    } );
+    useLeaveWarning( null !== savedPayload && JSON.stringify( settingsPayload ) !== savedPayload );
+
     const handleSubmit = ( e ) => {
         e.preventDefault();
 
-        setLoader( __( 'Updating...', 'specifico' ) );
+        setLoader( __( 'Updating…', 'specifico' ) );
         setBtnClass( 'saving' );
 
-        Api.post( '/specifico/v1/settings', {
-            enable_sub_heading: enableSubHeading,
-            styles: styles,
-            custom_styles: customStyles,
-            tab_title: tabTitle,
-            wc_additional_info: wcAdditionalInfo,
-            variable_attribute_rows: variableAttributeRows,
-            show_tab: showTab,
-            ai_agents: aiAgents,
-            enable_comparison: enableComparison,
-            compare_on_single: compareOnSingle,
-            compare_on_archive: compareOnArchive,
-            compare_max: compareMax,
-            compare_highlight: compareHighlight,
-            compare_btn_style: compareBtnStyle,
-            compare_btn_styles: compareBtnStyles,
-            compare_btn_style_archive: compareBtnStyleArchive,
-            compare_btn_styles_archive: compareBtnStylesArchive,
-            compare_table_style: compareTableStyle,
-            compare_table_styles: compareTableStyles,
-            compare_page: comparePage,
-        }).then( ( res ) => {
+        const sent = JSON.stringify( settingsPayload );
+        Api.post( '/specifico/v1/settings', settingsPayload ).then( () => {
+            setSavedPayload( sent );
+            showToast( __( 'Settings saved.', 'specifico' ) );
+        } ).catch( ( error ) => {
+            console.error( 'Error saving settings:', error );
+            showToast( __( 'The settings could not be saved. Please try again.', 'specifico' ), 'error' );
+        } ).finally( () => {
             setLoader( __( 'Save Settings', 'specifico' ) );
             setBtnClass( '' );
         } );
@@ -370,41 +397,43 @@ const [ variableAttributeRows, setVariableAttributeRows ] = useState( true );
     }, [ comparePage ] );
 
     const fetchData = async () => {
+        setIsLoading( true );
+        setLoadError( false );
         try {
-            Api.get( '/specifico/v1/settings' ). then( ( res ) => {
-                setIsLoading( true );
+            const res = await Api.get( '/specifico/v1/settings' );
 
-                // The server fills in defaults; these fallbacks only cover an
-                // older server that returns nothing for an unsaved store.
-                setEnableSubHeading( res.data?.enable_sub_heading !== false );
-                setStyles( res.data?.styles?.value ? res.data.styles : DEFAULT_TABLE_STYLE );
-                setCustomStyles( res.data.custom_styles || {} );
-                setTabTitle( res.data.tab_title || '' );
-                setWcAdditionalInfo( res.data.wc_additional_info || 'keep' );
-                setVariableAttributeRows( res.data.variable_attribute_rows !== false );
-                setShowTab( res.data.show_tab !== false );
-                setAiAgents( res.data.ai_agents === true );
+            // The server fills in defaults; these fallbacks only cover an
+            // older server that returns nothing for an unsaved store.
+            setEnableSubHeading( res.data?.enable_sub_heading !== false );
+            setStyles( res.data?.styles?.value ? res.data.styles : DEFAULT_TABLE_STYLE );
+            setCustomStyles( res.data.custom_styles || {} );
+            setTabTitle( res.data.tab_title || '' );
+            setWcAdditionalInfo( res.data.wc_additional_info || 'keep' );
+            setVariableAttributeRows( res.data.variable_attribute_rows !== false );
+            setShowTab( res.data.show_tab !== false );
+            setAiAgents( res.data.ai_agents === true );
 
-                // Comparison: off unless a merchant has explicitly enabled it.
-                setEnableComparison( res.data.enable_comparison === true );
-                setCompareOnSingle( res.data.compare_on_single !== false );
-                setCompareOnArchive( res.data.compare_on_archive !== false );
-                setCompareMax( res.data.compare_max ? parseInt( res.data.compare_max, 10 ) : 4 );
-                setCompareHighlight( res.data.compare_highlight !== false );
-                setCompareBtnStyle( res.data.compare_btn_style || 'theme' );
-                setCompareBtnStyles( res.data.compare_btn_styles || {} );
-                setCompareBtnStyleArchive( res.data.compare_btn_style_archive || 'theme' );
-                setCompareBtnStylesArchive( res.data.compare_btn_styles_archive || {} );
-                setCompareTableStyle( res.data.compare_table_style || 'default' );
-                setCompareTableStyles( res.data.compare_table_styles || {} );
-                setComparePage( res.data.compare_page ? parseInt( res.data.compare_page, 10 ) : 0 );
-            }).then( ( res ) => {
-                setIsLoading( false );
-            } );
-        } catch (error) {
-            console.error('Error fetching settings:', error);
+            // Comparison: off unless a merchant has explicitly enabled it.
+            setEnableComparison( res.data.enable_comparison === true );
+            setCompareOnSingle( res.data.compare_on_single !== false );
+            setCompareOnArchive( res.data.compare_on_archive !== false );
+            setCompareMax( res.data.compare_max ? parseInt( res.data.compare_max, 10 ) : 4 );
+            setCompareHighlight( res.data.compare_highlight !== false );
+            setCompareBtnStyle( res.data.compare_btn_style || 'theme' );
+            setCompareBtnStyles( res.data.compare_btn_styles || {} );
+            setCompareBtnStyleArchive( res.data.compare_btn_style_archive || 'theme' );
+            setCompareBtnStylesArchive( res.data.compare_btn_styles_archive || {} );
+            setCompareTableStyle( res.data.compare_table_style || 'default' );
+            setCompareTableStyles( res.data.compare_table_styles || {} );
+            setComparePage( res.data.compare_page ? parseInt( res.data.compare_page, 10 ) : 0 );
+            setNeedsBaseline( true );
+        } catch ( error ) {
+            console.error( 'Error fetching settings:', error );
+            setLoadError( true );
+        } finally {
+            setIsLoading( false );
         }
-    }
+    };
 
     const fetchPages = async () => {
         try {
@@ -682,13 +711,19 @@ const [ variableAttributeRows, setVariableAttributeRows ] = useState( true );
                     </div>
                 </div>
                 <div className="flex-none">
-                    <button type="button" onClick={ (e) => handleSubmit( e ) } disabled={ !!btnClass } className={ "whitespace-nowrap inline-flex items-center gap-[7px] h-[38px] px-[18px] bg-[#6B66F7] text-white border-none rounded-[11px] font-bold text-[13.5px] cursor-pointer shadow-[0_5px_14px_-4px_rgba(107,102,247,0.55)] hover:bg-[#5a55e8] transition-colors disabled:opacity-60 " + btnClass }>
+                    <button type="button" onClick={ (e) => handleSubmit( e ) } disabled={ !!btnClass || isLoading || loadError } className={ "whitespace-nowrap inline-flex items-center gap-[7px] h-[38px] px-[18px] bg-[#6B66F7] text-white border-none rounded-[11px] font-bold text-[13.5px] cursor-pointer shadow-[0_5px_14px_-4px_rgba(107,102,247,0.55)] hover:bg-[#5a55e8] transition-colors disabled:opacity-60 " + btnClass }>
                         {loader}
                     </button>
                 </div>
             </div>
 
-            { ! isLoading ?
+            { loadError && ! isLoading &&
+                <div className={`${CARD} px-6 py-10 flex flex-col items-center gap-3 text-center`}>
+                    <div className="font-bold text-[14px] text-[#23232E]">{ __( 'The settings could not be loaded.', 'specifico' ) }</div>
+                    <button type="button" onClick={ () => fetchData() } className="h-[34px] px-4 bg-[#EDEBFF] text-[#6B66F7] border-none rounded-[10px] font-bold text-[13px] cursor-pointer hover:bg-[#E2DFFF] transition-colors">{ __( 'Try again', 'specifico' ) }</button>
+                </div>
+            }
+            { loadError && ! isLoading ? null : ! isLoading ?
                 <Form onSubmit={ (e) => { handleSubmit( e ) } } className="flex flex-col gap-5">
                     <Section icon={tableIcon} title={ __( 'Specification tables', 'specifico' ) } desc={ __( 'How spec tables render on the storefront.', 'specifico' ) }>
                         <Row title={ __( 'Enable group heading', 'specifico' ) } desc={ __( 'Show group titles as section headers in the spec table.', 'specifico' ) }>
@@ -852,6 +887,7 @@ const [ variableAttributeRows, setVariableAttributeRows ] = useState( true );
             }
 
             { renderDrawer() }
+            { toast }
         </div>
     );
 };

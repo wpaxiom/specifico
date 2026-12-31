@@ -1,6 +1,6 @@
 /* global specificoAdminSettings */
-import React, { useState, useEffect } from 'react';
-import { __ } from '@wordpress/i18n';
+import React, { useState, useEffect, useRef } from 'react';
+import { __, _n, sprintf } from '@wordpress/i18n';
 import Api from "./../Utilites/Api";
 import Switch from "../components/Switch";
 import IndeterminateCheckbox from "../components/IndeterminateCheckbox";
@@ -18,6 +18,9 @@ import TableFooter from "../components/TableFooter";
 import TableHeader from "../components/TableHeader";
 import Rotate from "../components/Icons/Rotate";
 import DeleteProgress from "../components/DeleteProgress";
+import { SortHandle, moveItem, useSortable } from "../components/Sortable";
+import { useToast } from "../components/Toast";
+import { useConfirm, useLeaveWarning, discardChanges } from "../components/Confirm";
 
 // Shared design tokens for the redesigned admin.
 const CARD = "bg-white border border-[#ECECF3] rounded-2xl shadow-[0_1px_2px_rgba(20,20,45,0.04),0_18px_40px_-24px_rgba(30,28,80,0.18)]";
@@ -113,6 +116,37 @@ const columns = [
     }
 ]
 
+// The table's groups in display order. Products keep the values they saved for
+// a group when it moves: the server matches groups on save.
+const GroupOrder = ( { groups, onChange } ) => {
+    const { rowProps, handleProps } = useSortable( ( from, to ) => onChange( moveItem( groups, from, to ) ) );
+
+    if ( ! groups.length ) {
+        return null;
+    }
+
+    return (
+        <div className="flex flex-col gap-1.5">
+            { groups.map( ( group, index ) => (
+                <div key={ group.value } { ...rowProps( index ) } className="flex items-center gap-2 pl-1.5 pr-2 py-1 bg-white border border-[#EFEFF4] rounded-[10px]">
+                    <SortHandle { ...handleProps( index, groups.length ) } label={
+                        /* translators: %s: group name. */
+                        sprintf( __( 'Move %s', 'specifico' ), group.label )
+                    } />
+                    <span className="w-5 font-mono font-semibold text-[12px] text-[#A2A2B4]">{ index + 1 }</span>
+                    <span className="flex-1 font-bold text-[13.5px] text-[#23232E]">{ group.label }</span>
+                    <button type="button" onClick={ () => onChange( groups.filter( ( _, i ) => i !== index ) ) } aria-label={
+                        /* translators: %s: group name. */
+                        sprintf( __( 'Remove %s', 'specifico' ), group.label )
+                    } className="inline-flex items-center justify-center w-7 h-7 bg-[#F5F5F9] rounded-lg hover:bg-[#EFE9E9] transition-colors">
+                        <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M3 3l6 6M9 3l-6 6" stroke="#B4B4C2" strokeWidth="1.6" strokeLinecap="round"/></svg>
+                    </button>
+                </div>
+            ) ) }
+        </div>
+    );
+};
+
 const SpecTable = () => {
     const [data, setData] = useState([]);
 
@@ -125,6 +159,19 @@ const SpecTable = () => {
 
     const [ isLoading, setIsLoading ] = useState( false );
     const [ deleteProgress, setDeleteProgress ] = useState( null );
+    const [ isSaving, setIsSaving ] = useState( false );
+    // The table opened for editing, and the group picker's options, load on
+    // their own flags, so neither blanks the list or the editor for the other.
+    const [ isLoadingTable, setIsLoadingTable ] = useState( false );
+    const [ isLoadingOptions, setIsLoadingOptions ] = useState( true );
+    // Set by a save, so closing the editor refreshes the list behind it.
+    const savedRef = useRef( false );
+    const [ toast, showToast ] = useToast();
+    const [ dialog, confirm ] = useConfirm();
+
+    // The editor's content as last loaded or saved; anything else is unsaved.
+    const editorState = ( t, st, groups ) => JSON.stringify( { t, st: !! st, groups } );
+    const [ baseline, setBaseline ] = useState( '' );
 
     const [ tableCounts, setTableCounts ] = useState( parseInt( specificoAdminSettings.tables ) );
     const [ total, setTotal ] = useState( 0 );
@@ -174,11 +221,15 @@ const SpecTable = () => {
         fetchGroupsSelect();
     }, []);
 
+    const isDirty = showForm && editorState( title, status, selectedGroup ) !== baseline;
+    useLeaveWarning( isDirty );
+
     const resetForm = () => {
         setTitle('');
         setStatus(true);
         setSelectedGroup([]);
         setEditingId(null);
+        setBaseline( editorState( '', true, [] ) );
     };
 
     const handleOpenAddPanel = () => {
@@ -189,33 +240,54 @@ const SpecTable = () => {
     const handleEditClick = async (postId) => {
         setEditingId(postId);
         setShowForm(true);
+        setIsLoadingTable(true);
         try {
-            setIsLoading(true);
             const response = await Api.get(`/specifico/v1/specification/${postId}`);
+            const groups = Array.isArray(response.data.groups) ? response.data.groups : [];
             setTitle(response.data.name);
             setStatus(response.data.status);
-            setSelectedGroup(response.data.groups);
+            setSelectedGroup(groups);
+            setBaseline( editorState( response.data.name, response.data.status, groups ) );
         } catch (error) {
+            // An empty editor saved over the table would drop its groups, so leave it.
             console.error('Error fetching specification:', error);
+            showToast( __( 'The table could not be loaded. Please try again.', 'specifico' ), 'error' );
+            resetForm();
+            setShowForm(false);
         } finally {
-            setIsLoading(false);
+            setIsLoadingTable(false);
         }
     };
 
-    const handleSaveAndClose = async () => {
-        if (!title.trim()) return;
-        setShowForm(false);
-        if (editingId) {
-            await updatePost(editingId);
-        } else {
-            await createPost();
+    // The editor stays open after a save, like a post editor, and a toast
+    // confirms it. Close goes back to the list.
+    const handleSave = async () => {
+        if ( ! title.trim() || isSaving ) return;
+        setIsSaving( true );
+        try {
+            const id = await savePost();
+            setEditingId( id );
+            setBaseline( editorState( title, status, selectedGroup ) );
+            savedRef.current = true;
+            showToast( editingId ? __( 'Table updated.', 'specifico' ) : __( 'Table saved.', 'specifico' ) );
+        } catch ( error ) {
+            console.error( 'Error saving specification:', error );
+            showToast( __( 'The table could not be saved. Please try again.', 'specifico' ), 'error' );
+        } finally {
+            setIsSaving( false );
         }
-        resetForm();
     };
 
-    const handleCancel = () => {
+    const handleClose = async () => {
+        if ( isDirty && ! await confirm( discardChanges( __( 'Your changes to this table have not been saved.', 'specifico' ) ) ) ) {
+            return;
+        }
         resetForm();
         setShowForm(false);
+        if ( savedRef.current ) {
+            savedRef.current = false;
+            fetchData();
+        }
     };
 
     const fetchData = async () => {
@@ -245,61 +317,52 @@ const SpecTable = () => {
             }
         } catch (error) {
             console.error('Error fetching specifications:', error);
+            showToast( __( 'The tables could not be loaded. Please reload the page.', 'specifico' ), 'error' );
         } finally {
             setIsLoading( false );
         }
     };
 
-    const createPost = async () => {
-        try {
-            setIsLoading( true );
-            await Api.post(
-                '/specifico/v1/specification',
-                {
-                    title: title,
-                    status: 'publish',
-                    meta: {
-                        _specifico_status: status,
-                        _specifico_groups: selectedGroup,
-                    }
-                }
-            );
-            await fetchData();
-        } catch (error) {
-            console.error('Error creating specification:', error);
-        } finally {
-            setIsLoading( false );
+    // Create or update the table; resolves to its ID, throws when the save fails.
+    const savePost = async () => {
+        const body = {
+            title,
+            meta: {
+                _specifico_status: status,
+                _specifico_groups: selectedGroup,
+            },
+        };
+        if ( editingId ) {
+            await Api.put( `/specifico/v1/specification/${ editingId }`, body );
+            return editingId;
         }
-    };
-
-    const updatePost = async (postId) => {
-        try {
-            setIsLoading( true );
-            await Api.put(
-                `/specifico/v1/specification/${postId}`,
-                {
-                    title: title,
-                    meta: {
-                        _specifico_status: status,
-                        _specifico_groups: selectedGroup,
-                    }
-                }
-            );
-            await fetchData();
-        } catch (error) {
-            console.error('Error updating specification:', error);
-        } finally {
-            setIsLoading( false );
+        const response = await Api.post( '/specifico/v1/specification', { ...body, status: 'publish' } );
+        const id = parseInt( response.data, 10 );
+        if ( ! id ) {
+            throw new Error( 'No table ID in the response' );
         }
+        return id;
     };
 
     const deletePost = async (postId) => {
+        const name = data.find( ( row ) => String( row.id ) === String( postId ) )?.name || '';
+        const ok = await confirm( {
+            /* translators: %s: table name. */
+            title: sprintf( __( 'Delete "%s"?', 'specifico' ), name ),
+            message: __( 'This permanently deletes the table and cannot be undone.', 'specifico' ),
+            confirmLabel: __( 'Delete table', 'specifico' ),
+            danger: true,
+        } );
+        if ( ! ok ) return;
         try {
             setIsLoading( true );
             await Api.delete(`/specifico/v1/specification/${postId}`);
+            /* translators: %s: table name. */
+            showToast( sprintf( __( '"%s" deleted.', 'specifico' ), name ) );
             await fetchData();
         } catch (error) {
             console.error('Error deleting specification:', error);
+            showToast( __( 'The table could not be deleted. Please try again.', 'specifico' ), 'error' );
         } finally {
             setIsLoading( false );
         }
@@ -309,7 +372,17 @@ const SpecTable = () => {
         if ( ! posts || ! posts.length ) return;
 
         const total = posts.length;
+        const ok = await confirm( {
+            /* translators: %d: number of tables. */
+            title: sprintf( _n( 'Delete %d table?', 'Delete %d tables?', total, 'specifico' ), total ),
+            message: __( 'This permanently deletes the selected tables and cannot be undone.', 'specifico' ),
+            confirmLabel: __( 'Delete', 'specifico' ),
+            danger: true,
+        } );
+        if ( ! ok ) return;
+
         let done = 0;
+        let failed = 0;
         setDeleteProgress( { total, done } );
 
         // Bring the progress card into view at the top of the page.
@@ -327,6 +400,7 @@ const SpecTable = () => {
                     await Api.delete(`/specifico/v1/specification/${postId}`);
                 } catch (error) {
                     console.error('Error deleting specification:', postId, error);
+                    failed++;
                 }
                 done++;
                 setDeleteProgress( { total, done } );
@@ -342,19 +416,36 @@ const SpecTable = () => {
         } finally {
             setDeleteProgress( null );
         }
+
+        const deleted = total - failed;
+        if ( failed ) {
+            /* translators: 1: number of tables deleted, 2: number selected. */
+            showToast( sprintf( __( '%1$d of %2$d tables deleted. The others could not be deleted; please try again.', 'specifico' ), deleted, total ), 'error' );
+        } else {
+            /* translators: %d: number of tables. */
+            showToast( sprintf( _n( '%d table deleted.', '%d tables deleted.', deleted, 'specifico' ), deleted ) );
+        }
     };
 
     const fetchGroupsSelect = async () => {
         try {
-            setIsLoading( true );
+            setIsLoadingOptions( true );
             const response = await Api.get('/specifico/v1/groups/select');
             setOptions( response.data );
         } catch (error) {
             console.error('Error fetching groups select:', error);
+            showToast( __( 'The group list could not be loaded. Please reload the page.', 'specifico' ), 'error' );
         } finally {
-            setIsLoading( false );
+            setIsLoadingOptions( false );
         }
     };
+
+    let saveLabel = <><span className="text-[18px] leading-none -mt-px">+</span> { __( 'Save Specification', 'specifico' ) }</>;
+    if ( isSaving ) {
+        saveLabel = editingId ? __( 'Updating…', 'specifico' ) : __( 'Saving…', 'specifico' );
+    } else if ( editingId ) {
+        saveLabel = <><Rotate /> { __( 'Update Specification', 'specifico' ) }</>;
+    }
 
     const primaryBtn = "whitespace-nowrap inline-flex items-center gap-[7px] h-[38px] px-[18px] bg-[#6B66F7] text-white border-none rounded-[11px] font-bold text-[13.5px] cursor-pointer shadow-[0_5px_14px_-4px_rgba(107,102,247,0.55)] hover:bg-[#5a55e8] disabled:opacity-50 disabled:cursor-not-allowed transition-colors";
     const secondaryBtn = "whitespace-nowrap inline-flex items-center gap-[7px] h-[38px] px-[18px] bg-white border border-[#E7E7EF] rounded-[11px] text-[#54546A] font-bold text-[13.5px] cursor-pointer hover:bg-[#F5F5F9] transition-colors";
@@ -373,13 +464,9 @@ const SpecTable = () => {
                 <div className="flex-none flex gap-2.5">
                     { showForm ?
                         <>
-                            <button type="button" onClick={handleCancel} className={secondaryBtn}>{ __( 'Cancel', 'specifico' ) }</button>
-                            <button type="button" disabled={!title.trim()} className={primaryBtn} onClick={handleSaveAndClose}>
-                                { editingId ?
-                                    <><Rotate /> { __( 'Update Specification', 'specifico' ) }</>
-                                    :
-                                    <><span className="text-[18px] leading-none -mt-px">+</span> { __( 'Save Specification', 'specifico' ) }</>
-                                }
+                            <button type="button" onClick={handleClose} className={secondaryBtn}>{ __( 'Close', 'specifico' ) }</button>
+                            <button type="button" disabled={!title.trim() || isSaving || isLoadingTable} className={primaryBtn} onClick={handleSave}>
+                                { saveLabel }
                             </button>
                         </>
                         :
@@ -451,6 +538,17 @@ const SpecTable = () => {
             { showForm && (
                 <div className={`${CARD} overflow-hidden`}>
                     <div className="px-6 py-4 border-b border-[#EFEFF4] font-extrabold text-[15px] text-[#23232E]">{ __( 'Specification Table', 'specifico' ) }</div>
+                    { isLoadingTable ? (
+                        <div aria-busy="true">
+                            { [ 'w-full', 'w-[52px]', 'w-full' ].map( ( width, k ) => (
+                                <div key={ k } className="grid grid-cols-[200px_1fr] items-center gap-5 px-6 py-5 border-b border-[#F3F3F8] last:border-b-0">
+                                    <span className="h-[13px] w-[110px] rounded bg-[#ECEBFF] animate-pulse" />
+                                    <span className={ `h-[38px] ${ width } rounded-[10px] bg-[#ECEBFF] animate-pulse` } />
+                                </div>
+                            ) ) }
+                        </div>
+                    ) : (
+                    <>
                     <div className="grid grid-cols-[200px_1fr] items-center gap-5 px-6 py-5 border-b border-[#F3F3F8]">
                         <label htmlFor="spec-title" className="font-bold text-[13px] text-[#3A3A45]">{ __( 'Table Name', 'specifico' ) }</label>
                         <input id="spec-title" type="text" required value={title} onChange={(e) => setTitle(e.target.value)} placeholder={ __( 'Table Name', 'specifico' ) } className={FIELD} />
@@ -464,10 +562,18 @@ const SpecTable = () => {
                     </div>
                     <div className="grid grid-cols-[200px_1fr] items-start gap-5 px-6 py-5">
                         <label className="font-bold text-[13px] text-[#3A3A45] pt-2.5">{ __( 'Groups', 'specifico' ) }</label>
-                        <MultiSelect bare id="group-selector" isMulti placeholder={ __( 'Add group…', 'specifico' ) } value={selectedGroup} onChange={(Groups) => setSelectedGroup(Groups)} options={options} />
+                        <div className="flex flex-col gap-2.5">
+                            {/* The picker only adds; the list below shows the order and removes. */}
+                            <MultiSelect bare id="group-selector" isMulti controlShouldRenderValue={false} backspaceRemovesValue={false} isLoading={isLoadingOptions} placeholder={ isLoadingOptions ? __( 'Loading groups…', 'specifico' ) : __( 'Add group…', 'specifico' ) } value={selectedGroup} onChange={(Groups) => setSelectedGroup(Groups ? [ ...Groups ] : [])} options={options} />
+                            <GroupOrder groups={selectedGroup} onChange={setSelectedGroup} />
+                        </div>
                     </div>
+                    </>
+                    ) }
                 </div>
             )}
+            { toast }
+            { dialog }
         </div>
     );
 };

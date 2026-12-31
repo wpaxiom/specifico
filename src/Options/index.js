@@ -5,6 +5,7 @@ import { __, _n, sprintf } from '@wordpress/i18n';
 import Api from "./../Utilites/Api";
 import Switch from "../components/Switch";
 import MultiSelect from "../components/MultiSelect";
+import { SortHandle, moveItem, useSortable } from "../components/Sortable";
 
 const MATCH_LABEL = {
     'product-id':       __( 'product ID', 'specifico' ),
@@ -57,12 +58,23 @@ const Options = () => {
     const [activeVariation, setActiveVariation] = useState(null);
 
     const [isLoading, setIsLoading] = useState(true);
+    // When the product's settings fail to load, the box shows no form at all.
+    // Without its nonce field the save handler leaves the product's specs
+    // alone, instead of saving the empty defaults over them.
+    const [loadError, setLoadError] = useState(false);
+    // Only the per-variation values failed: they are not sent, and the server
+    // keeps the stored ones.
+    const [varLoadError, setVarLoadError] = useState(false);
+
+    const bootstrap = async () => {
+        setIsLoading(true);
+        setLoadError(false);
+        setVarLoadError(false);
+        await Promise.all([fetchOption(), fetchSpecOptions(), fetchVariations()]);
+        setIsLoading(false);
+    };
 
     useEffect(() => {
-        const bootstrap = async () => {
-            await Promise.all([fetchOption(), fetchSpecOptions(), fetchVariations()]);
-            setIsLoading(false);
-        };
         bootstrap();
     }, []);
 
@@ -89,6 +101,7 @@ const Options = () => {
             setInheritValues(initialInheritValues);
         } catch (e) {
             console.error('Error fetching options:', e);
+            setLoadError(true);
         }
     };
 
@@ -113,6 +126,7 @@ const Options = () => {
             setActiveVariation(list.length ? list.find(v => v.default)?.id ?? list[0].id : null);
         } catch (e) {
             console.error('Error fetching variations:', e);
+            setVarLoadError(true);
         }
     };
 
@@ -231,6 +245,18 @@ const Options = () => {
             : acc));
     };
 
+    // A custom table stores each value with its row, and variation values use
+    // the row key, so moving groups or rows needs no other bookkeeping.
+    const moveAccordion = (from, to) => {
+        setAccordions(prev => moveItem(prev, from, to));
+    };
+
+    const moveInputGroup = (accordionId, from, to) => {
+        setAccordions(prev => prev.map(acc => acc.id === accordionId
+            ? { ...acc, inputGroups: moveItem(acc.inputGroups, from, to) }
+            : acc));
+    };
+
     const handleInputChange = (accordionId, groupIndex, inputId, value) => {
         setAccordions(accordions.map(acc => {
             if (acc.id !== accordionId) return acc;
@@ -254,6 +280,15 @@ const Options = () => {
 
     if (isLoading) {
         return <div className="p-4 text-[#9A9AAE] font-['Nunito']">{ __( 'Loading…', 'specifico' ) }</div>;
+    }
+
+    if (loadError) {
+        return (
+            <div className="flex items-center justify-between gap-3 p-4 font-['Nunito'] bg-[#FEF6F6] border border-[#F4DADA] rounded-xl">
+                <span className="font-bold text-[13px] text-[#B91C1C]">{ __( 'The specification settings could not be loaded. Updating the product now leaves them unchanged.', 'specifico' ) }</span>
+                <button type="button" onClick={bootstrap} className="flex-none h-8 px-3 bg-white border border-[#F4DADA] rounded-lg font-bold text-[12.5px] text-[#B91C1C] cursor-pointer hover:bg-[#FCEAEA] transition-colors">{ __( 'Try again', 'specifico' ) }</button>
+            </div>
+        );
     }
 
     // The rows the variation editor offers: labels and product-level values
@@ -329,6 +364,8 @@ const Options = () => {
                                 onRemove={removeAccordion}
                                 onAddRow={addInputGroup}
                                 onRemoveRow={removeInputGroup}
+                                onMoveGroup={moveAccordion}
+                                onMoveRow={moveInputGroup}
                                 onTitleChange={handleAccordionTitleChange}
                                 onValueChange={handleInputChange}
                             />
@@ -355,6 +392,11 @@ const Options = () => {
                     )}
                     {variations.length > 0 && (
                         <HiddenVariationPayload variations={variations} varValues={varValues} />
+                    )}
+                    {varLoadError && (
+                        <div className="mt-3.5 px-[15px] py-[11px] bg-[#FEF6F6] border border-[#F4DADA] rounded-xl font-bold text-[12.5px] text-[#B91C1C]">
+                            { __( 'The per-variation values could not be loaded. They stay as they are when you update the product; reload the page to edit them.', 'specifico' ) }
+                        </div>
                     )}
                 </>
             ) : (
@@ -453,8 +495,15 @@ const InheritPreview = ({ inherited, inheritValues, onInheritValueChange }) => {
 const CustomEditor = ({
     accordions, activeAccordion, specOptions, seedTable,
     onSeed, onStartBlank, onStartOver, onToggle, onAdd, onRemove, onAddRow, onRemoveRow,
-    onTitleChange, onValueChange,
+    onMoveGroup, onMoveRow, onTitleChange, onValueChange,
 }) => {
+    // One sorter for the group list and every group's row list; the scope
+    // keeps a drag inside the list it started in.
+    const GROUPS = 'groups';
+    const { rowProps, handleProps } = useSortable((from, to, scope) => (
+        scope === GROUPS ? onMoveGroup(from, to) : onMoveRow(scope, from, to)
+    ));
+
     if (accordions.length === 0) {
         return (
             <div className="flex items-center gap-2.5 flex-wrap px-3.5 py-3 bg-[#FAFAFC] border border-[#EFEFF4] rounded-xl">
@@ -470,12 +519,18 @@ const CustomEditor = ({
 
     return (
         <div className="flex flex-col gap-3">
-            {accordions.map((accordion) => {
+            {accordions.map((accordion, groupIndex) => {
                 const open = activeAccordion === accordion.id;
+                const groupHandle = (
+                    <SortHandle {...handleProps(groupIndex, accordions.length, GROUPS)} className="-ml-1.5 shrink-0" label={ accordion.title
+                        ? /* translators: %s: group name. */ sprintf( __( 'Move %s', 'specifico' ), accordion.title )
+                        : __( 'Move group', 'specifico' ) } />
+                );
                 if (!open) {
                     const attrCount = accordion.inputGroups?.length || 0;
                     return (
-                        <div key={accordion.id} onClick={() => onToggle(accordion.id)} className="flex items-center gap-2.5 px-3.5 py-[11px] border border-[#EFEFF4] rounded-xl bg-white cursor-pointer hover:bg-[#FAFAFB] transition-colors">
+                        <div key={accordion.id} {...rowProps(groupIndex, GROUPS)} onClick={() => onToggle(accordion.id)} className="flex items-center gap-2.5 px-3.5 py-[11px] border border-[#EFEFF4] rounded-xl bg-white cursor-pointer hover:bg-[#FAFAFB] transition-colors">
+                            {groupHandle}
                             <svg width="12" height="12" viewBox="0 0 12 12" fill="none" style={{ transform: 'rotate(-90deg)' }}><path d="M3 4.5 6 7.5 9 4.5" stroke="#9A9AAE" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>
                             <span className="flex-1 font-bold text-[13px] text-[#23232E]">{accordion.title || __( 'Untitled group', 'specifico' )}</span>
                             <span className="font-semibold text-[12px] text-[#A2A2B4]">{
@@ -486,8 +541,9 @@ const CustomEditor = ({
                     );
                 }
                 return (
-                    <div key={accordion.id} className="border border-[#EFEFF4] rounded-xl overflow-hidden">
+                    <div key={accordion.id} {...rowProps(groupIndex, GROUPS)} className="border border-[#EFEFF4] rounded-xl overflow-hidden">
                         <div className="flex items-center gap-2.5 px-3.5 py-[11px] bg-[#F6F5FF] border-b border-[#EFEFF4]">
+                            {groupHandle}
                             <button type="button" onClick={() => onToggle(accordion.id)} aria-label={ __( 'Collapse group', 'specifico' ) }>
                                 <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M3 4.5 6 7.5 9 4.5" stroke="#6B66F7" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>
                             </button>
@@ -501,7 +557,10 @@ const CustomEditor = ({
                         </div>
                         <div className="px-3.5 py-3 flex flex-col gap-[9px]">
                             {accordion.inputGroups.map((row, rowIndex) => (
-                                <div key={rowIndex} className="grid grid-cols-[1fr_1fr_32px] gap-[9px] items-center">
+                                <div key={row[0]?.key || rowIndex} {...rowProps(rowIndex, accordion.id)} className="grid grid-cols-[24px_1fr_1fr_32px] gap-[9px] items-center rounded-lg">
+                                    <SortHandle {...handleProps(rowIndex, accordion.inputGroups.length, accordion.id)} label={ row[0]?.value
+                                        ? /* translators: %s: attribute name. */ sprintf( __( 'Move %s', 'specifico' ), row[0].value )
+                                        : __( 'Move attribute', 'specifico' ) } />
                                     {row.map((input, ci) => {
                                         const sourced = ci === 1 && !!input.source;
                                         const field = (

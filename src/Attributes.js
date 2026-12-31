@@ -3,7 +3,10 @@ import React, { useState, useEffect } from 'react';
 import { __ } from '@wordpress/i18n';
 import Api from "./Utilites/Api";
 import Logo from "./components/Icons/Logo"
-import MappingRepeater from "./components/MappingRepeater";
+import MappingRepeater, { MAP_GRID } from "./components/MappingRepeater";
+import { moveItem } from "./components/Sortable";
+import { useToast } from "./components/Toast";
+import { useLeaveWarning } from "./components/Confirm";
 
 const Attributes = () => {
     const [ attributes, setAttributes ] = useState([
@@ -18,7 +21,17 @@ const Attributes = () => {
     // Value options cached per type value, e.g. { 'product-category': [...] }.
     const [ optionsByType, setOptionsByType ] = useState({});
 
-    const [ isLoading, setIsLoading ] = useState( false );
+    // The rules load on their own flag (the table list must not end it early and
+    // flash a blank rule), and a failed load blocks Save: saving would replace
+    // every rule with the blank starting one.
+    const [ isLoading, setIsLoading ] = useState( true );
+    const [ loadError, setLoadError ] = useState( false );
+    const [ isSaving, setIsSaving ] = useState( false );
+    const [ toast, showToast ] = useToast();
+
+    // The rules as last loaded or saved; leaving the page with others asks first.
+    const [ baseline, setBaseline ] = useState( null );
+    useLeaveWarning( null !== baseline && JSON.stringify( attributes ) !== baseline );
 
     // Fetch posts on component mount
     useEffect(() => {
@@ -51,15 +64,12 @@ const Attributes = () => {
 
     const fetchSpec = async () => {
         try {
-            setIsLoading( true );
             const response = await Api.get('/specifico/v1/specification/select');
             if ( response.data ) {
                 setSpec(response.data);
             }
         } catch (error) {
-            console.error('Error fetching groups:', error);
-        } finally {
-            setIsLoading( false );
+            console.error('Error fetching tables:', error);
         }
     };
 
@@ -92,33 +102,41 @@ const Attributes = () => {
     const fetchData = async () => {
         try {
             setIsLoading( true );
+            setLoadError( false );
             const response = await Api.get('/specifico/v1/mapping');
             if ( response.data ) {
                 setAttributes(response.data);
+                setBaseline( JSON.stringify( response.data ) );
                 // Preload value options for every type already used in saved rows,
                 // so existing mappings are immediately editable (not locked).
                 const usedTypes = [ ...new Set( response.data.map( ( row ) => row?.type?.value ).filter( Boolean ) ) ];
                 usedTypes.forEach( ( t ) => fetchOptionsForType( t ) );
+            } else {
+                // Nothing saved yet: the blank starting rule is the baseline.
+                setBaseline( JSON.stringify( attributes ) );
             }
         } catch (error) {
-            console.error('Error fetching groups:', error);
+            console.error('Error fetching mapping:', error);
+            setLoadError( true );
         } finally {
             setIsLoading( false );
         }
     };
 
     const updateData = async () => {
+        if ( isSaving ) return;
+        setIsSaving( true );
         try {
-            setIsLoading( true );
-            const response = await Api.put(
-                `/specifico/v1/mapping`, attributes
-            );
-            await fetchData(); // Fetch posts again to update the list
-        } catch (error) {
-            console.error('Error updating group:', error);
-        } finally {
-            setIsLoading( false );
+            await Api.put( `/specifico/v1/mapping`, attributes );
+            showToast( __( 'Mapping saved.', 'specifico' ) );
+        } catch ( error ) {
+            console.error( 'Error saving mapping:', error );
+            showToast( __( 'The mapping could not be saved. Please try again.', 'specifico' ), 'error' );
+            setIsSaving( false );
+            return;
         }
+        setIsSaving( false );
+        await fetchData(); // Show the rules as saved.
     };
 
     const handleAddField = () => {
@@ -141,6 +159,10 @@ const Attributes = () => {
         setAttributes(updatedFields);
     };
 
+    const handleMoveField = (from, to) => {
+        setAttributes((prev) => moveItem(prev, from, to));
+    };
+
     const handleRemoveField = (index) => {
         const updatedFields = [...attributes];
         updatedFields.splice(index, 1);
@@ -161,22 +183,29 @@ const Attributes = () => {
                     </div>
                 </div>
                 <div className="flex-none">
-                    <button type="button" onClick={() => updateData()} className="whitespace-nowrap inline-flex items-center gap-[7px] h-[38px] px-[18px] bg-[#6B66F7] text-white border-none rounded-[11px] font-bold text-[13.5px] cursor-pointer shadow-[0_5px_14px_-4px_rgba(107,102,247,0.55)] hover:bg-[#5a55e8] transition-colors">
-                        { __( 'Save Mapping', 'specifico' ) }
+                    <button type="button" onClick={() => updateData()} disabled={isSaving || isLoading || loadError} className="whitespace-nowrap inline-flex items-center gap-[7px] h-[38px] px-[18px] bg-[#6B66F7] text-white border-none rounded-[11px] font-bold text-[13.5px] cursor-pointer shadow-[0_5px_14px_-4px_rgba(107,102,247,0.55)] hover:bg-[#5a55e8] disabled:opacity-50 disabled:cursor-not-allowed transition-colors">
+                        { isSaving ? __( 'Saving…', 'specifico' ) : __( 'Save Mapping', 'specifico' ) }
                     </button>
                 </div>
             </div>
 
             <div className={`${CARD} overflow-hidden`}>
-                <div className="grid gap-3.5 px-6 py-3.5 border-b border-[#EFEFF4] font-bold text-[10.5px] tracking-[0.09em] uppercase text-[#A2A2B4]" style={{ gridTemplateColumns: "1fr 1fr 1.3fr 48px" }}>
-                    <span>{ __( 'Specifications', 'specifico' ) }</span><span>{ __( 'Type', 'specifico' ) }</span><span>{ __( 'Values', 'specifico' ) }</span><span></span>
+                <div className="grid gap-3.5 px-6 py-3.5 border-b border-[#EFEFF4] font-bold text-[10.5px] tracking-[0.09em] uppercase text-[#A2A2B4]" style={{ gridTemplateColumns: MAP_GRID }}>
+                    <span></span><span>{ __( 'Specifications', 'specifico' ) }</span><span>{ __( 'Type', 'specifico' ) }</span><span>{ __( 'Values', 'specifico' ) }</span><span></span>
                 </div>
-                { ! isLoading ?
+                { loadError && ! isLoading &&
+                    <div className="px-6 py-10 flex flex-col items-center gap-3 text-center">
+                        <div className="font-bold text-[14px] text-[#23232E]">{ __( 'The mapping rules could not be loaded.', 'specifico' ) }</div>
+                        <button type="button" onClick={() => fetchData()} className="h-[34px] px-4 bg-[#EDEBFF] text-[#6B66F7] border-none rounded-[10px] font-bold text-[13px] cursor-pointer hover:bg-[#E2DFFF] transition-colors">{ __( 'Try again', 'specifico' ) }</button>
+                    </div>
+                }
+                { loadError && ! isLoading ? null : ! isLoading ?
                     <MappingRepeater
                         metaFields={attributes}
                         onAddField={handleAddField}
                         onChange={handleChange}
                         onRemoveField={handleRemoveField}
+                        onMoveField={handleMoveField}
                         onChangeType={handleTypeChange}
                         spec={spec}
                         type={type}
@@ -184,7 +213,8 @@ const Attributes = () => {
                     />
                     :
                     [0,1,2].map(k =>
-                        <div className="grid gap-3.5 items-center px-6 py-4 border-b border-[#F3F3F8]" style={{ gridTemplateColumns: "1fr 1fr 1.3fr 48px" }} key={k}>
+                        <div className="grid gap-3.5 items-center px-6 py-4 border-b border-[#F3F3F8]" style={{ gridTemplateColumns: MAP_GRID }} key={k}>
+                            <span />
                             <span className="h-[38px] rounded-[10px] bg-[#ECEBFF] animate-pulse" />
                             <span className="h-[38px] rounded-[10px] bg-[#ECEBFF] animate-pulse" />
                             <span className="h-[38px] rounded-[10px] bg-[#ECEBFF] animate-pulse" />
@@ -192,7 +222,11 @@ const Attributes = () => {
                         </div>
                     )
                 }
+                <div className="px-6 pb-[18px] -mt-1 font-medium text-[12px] text-[#9A9AAE]">
+                    { __( 'Rules are checked from the top. A product gets the table of the first rule it matches, so drag a rule up to give it priority.', 'specifico' ) }
+                </div>
             </div>
+            { toast }
         </div>
     );
 };
